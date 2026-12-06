@@ -52,18 +52,19 @@ make install
 | Command | Action |
 | --- | --- |
 | `bin/tm2020 start` | Start Connect in the background and return, which is what the app does |
+| `bin/tm2020 start --record` | The same, and record how the game runs; when the game closes, write a report and show it. Trackmania 2020 Diagnostics runs this through the main app |
 | `bin/tm2020 connect` | Start Connect, install it on first use, and wait until it closes |
 | `bin/tm2020 stop` | Stop everything in this prefix, including the game |
 | `bin/tm2020 openplanet <installer>` | Install Openplanet into the game's folder, while the game is closed |
 | `bin/tm2020 check-download` | Tell whether this network lets Connect download from Ubisoft's server |
-| `bin/tm2020 diag` | Start Connect the same way, and record frame rate, CPU and GPU use while you play |
-| `bin/tm2020 report` | Show what the last `diag` session recorded |
+| `bin/tm2020 diag` | Start Connect with a recording, and wait until it closes |
+| `bin/tm2020 report` | Print the report of the last recording again |
 | `bin/tm2020 prepare` | Install Connect if it is missing and set up the prefix, without starting anything |
 | `bin/tm2020 install` | Run Connect's installer again |
-| `bin/tm2020 app` | Make the Trackmania 2020 app, which runs this copy's `start` |
-| `bin/tm2020 uninstall` | Remove Connect, the game, the runtimes, the launcher and the app, after a typed yes |
+| `bin/tm2020 app` | Make the Trackmania 2020 app, which runs this copy's `start`, and Trackmania 2020 Diagnostics |
+| `bin/tm2020 uninstall` | Remove Connect, the game, the runtimes, the launcher and the apps, after a typed yes |
 
-`diag` and `report` need `python3`, which comes with Apple's command line tools. Nothing else does.
+[Diagnostics](diagnostics.md) explains the recording, its files and the report. None of these commands needs `python3`.
 
 To see the frame rate in the game, start Connect with `DXVK_HUD=fps,frametimes bin/tm2020 connect`.
 
@@ -109,14 +110,14 @@ This runs the installer silently with `/S /D=<folder>`, where the folder is the 
 | --- | --- |
 | Wine prefix, with Connect and the game | `~/Games/TM2020/prefix` |
 | Game settings, maps and replays | `~/Documents/Trackmania` |
-| Logs | `~/Games/TM2020/logs` |
+| Logs, recordings and diagnostics reports | `~/Games/TM2020/logs` |
 | Shader cache | `~/Games/TM2020/dxvk-cache` |
 | Runtime, one folder for each version | `~/Library/Application Support/Trackmania2020/runtime` |
 | Launcher that the app runs | `~/Library/Application Support/Trackmania2020/launcher` |
-| The app | `/Applications/Trackmania 2020.app`, or `~/Applications` when `/Applications` isn't writable |
+| The apps | `/Applications/Trackmania 2020.app` and `Trackmania 2020 Diagnostics.app` next to it, or in `~/Applications` when `/Applications` isn't writable |
 | Connect's installer, and downloads while installing | `~/Library/Caches/Trackmania2020` |
 
-Set `TM2020_ROOT`, `TM2020_RUNTIME`, `TM2020_SUPPORT`, `TM2020_CACHE` or `TM2020_APP` to use other folders. `bin/tm2020 app` writes them into the app. `bin/tm2020 uninstall` removes everything in this table except `~/Documents/Trackmania`. Wine links the prefix's Documents folder to your real one, so your maps and replays stay.
+Set `TM2020_ROOT`, `TM2020_RUNTIME`, `TM2020_SUPPORT`, `TM2020_CACHE`, `TM2020_APP` or `TM2020_DIAGNOSTICS_APP` to use other folders. `bin/tm2020 app` writes them into the app. `bin/tm2020 uninstall` removes everything in this table except `~/Documents/Trackmania`. Wine links the prefix's Documents folder to your real one, so your maps and replays stay.
 
 ## Metrics
 

@@ -1,0 +1,30 @@
+name: How it runs on my Mac
+description: Share how the game runs on your Mac, well or badly, with a diagnostics report.
+title: 'How it runs: '
+labels: [how-it-runs]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for sharing. Reports from different Macs show what works and what to improve.
+
+        1. Quit Trackmania and Ubisoft Connect.
+        2. Open **Trackmania 2020 Diagnostics** from your Applications folder. Connect opens as usual.
+        3. Play for 5 to 10 minutes, then quit the game.
+        4. A window says the report is ready. Choose **Show in Finder**, and drag the file into the box below.
+
+        The report holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, and how smoothly the game ran. It holds nothing personal. You can open it and read it first.
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostics report
+      description: Drag the trackmania-diagnostics file here.
+    validations:
+      required: true
+  - type: textarea
+    id: noticed
+    attributes:
+      label: What you noticed
+      description: Anything that felt wrong, such as stutter, slow map loads or missing graphics. Or that it runs well.
+    validations:
+      required: false

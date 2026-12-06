@@ -21,7 +21,7 @@ package:
 
 check:
 	@for script in $(SCRIPTS); do bash -n "$$script" || exit 1; done
-	python3 -I -m py_compile tools/session.py
+	@for script in tools/*.js; do osacompile -l JavaScript -o /dev/null "$$script" || exit 1; done
 	shellcheck $(SCRIPTS)
 	./tests/test-cli.sh
 	./tests/test-install.sh

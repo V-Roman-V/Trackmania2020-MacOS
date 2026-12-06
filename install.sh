@@ -104,7 +104,7 @@ install_launcher() {
   mkdir -p "${partial}/bin" "${partial}/config" "${partial}/tools"
   cp "${PROJECT}/bin/tm2020" "${partial}/bin/"
   cp "${PROJECT}/config/dxvk.conf" "${partial}/config/"
-  cp "${PROJECT}/tools/session.py" "${PROJECT}/tools/app-icon.js" "${partial}/tools/"
+  cp "${PROJECT}/tools/session.js" "${PROJECT}/tools/app-icon.js" "${partial}/tools/"
   cp "${PROJECT}/VERSION" "${PROJECT}/LICENSE" "${partial}/"
   rm -rf "$LAUNCHER"
   mv "$partial" "$LAUNCHER"
@@ -117,7 +117,7 @@ install_runtime
 step 'Setting up Ubisoft Connect'
 "${PROJECT}/bin/tm2020" prepare
 install_launcher
-step 'Making the app'
+step 'Making the apps'
 "${LAUNCHER}/bin/tm2020" app
 cat <<EOF
 
@@ -125,4 +125,6 @@ Trackmania2020-MacOS ${VERSION} is installed.
 
 Open Trackmania 2020 from your Applications folder or Launchpad. Ubisoft Connect opens:
 sign in, install Trackmania from its page, and press Play.
+
+To share how the game runs on your Mac, open Trackmania 2020 Diagnostics instead.
 EOF

@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         For a security problem, use the security policy instead of a public issue.
+        For stutter or a low frame rate, a diagnostics report says more than logs: see "How it runs on my Mac".
         Check logs before you paste them. Connect's logs can contain signed download URLs and account details.
   - type: textarea
     id: what

@@ -16,6 +16,7 @@ if test -w /Applications; then
 else
   : "${TM2020_APP:=${HOME}/Applications/Trackmania 2020.app}"
 fi
+: "${TM2020_DIAGNOSTICS_APP:=${TM2020_APP%/*}/Trackmania 2020 Diagnostics.app}"
 
 readonly DXVK_CONF="${PROJECT}/config/dxvk.conf"
 
@@ -45,6 +46,8 @@ readonly DXVK_DLLS="${TM2020_RUNTIME}/lib/dxvk"
 readonly CONNECT_IDLE="${TM2020_RUNTIME}/libexec/connect-idle.exe"
 readonly WINDOWS_DIR="${WINEPREFIX}/drive_c/windows"
 readonly APP_ID=local.trackmania2020-macos.connect
+readonly DIAGNOSTICS_ID=local.trackmania2020-macos.diagnostics
+readonly ISSUE_URL='https://github.com/V-Roman-V/Trackmania2020-MacOS/issues/new?template=how-it-runs.yml'
 : "${LSREGISTER:=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 
 fail() {
@@ -174,6 +177,70 @@ game_dir() {
     "${WINEPREFIX}/system.reg" 2>/dev/null
 }
 
+# The game's folder on the Mac, or nothing before the game is installed.
+game_folder() {
+  local dir
+  dir="$(game_dir)"
+  case "$dir" in
+    [Cc]:/*) dir="${WINEPREFIX}/drive_c/${dir#?:/}" ;;
+  esac
+  printf '%s' "${dir%/}"
+}
+
+session() {
+  osascript -l JavaScript "${PROJECT}/tools/session.js" "$@"
+}
+
+# Connect's helper and wineserver stay for a while after Connect has gone, so look for Connect and
+# the game themselves, in this prefix.
+connect_is_running() {
+  wine_is_running && pgrep -U "$(id -u)" -f -i 'UbisoftConnect\.exe|upc\.exe|Trackmania\.exe' >/dev/null
+}
+
+# Connect passes its environment on to the game, so a recording has to start Connect itself.
+prepare_recording() {
+  ! connect_is_running || fail 'Quit Trackmania and Ubisoft Connect first, then start the recording again.'
+  mkdir -p "$LOGS"
+  export WINEDEBUG="fixme-all,+timestamp,+pid${TM2020_TRACE:+,${TM2020_TRACE}}"
+  export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv"
+  : >"$TM2020_FRAMETIME_LOG"
+}
+
+# The report reads only the recording, facts about the Mac, and the game's display settings.
+# See tools/session.js.
+write_report() {
+  session report "$LOGS" "$VERSION" "$TM2020_RUNTIME" "$(game_folder)" \
+    "${WINEPREFIX}/drive_c/users/$(id -un)/Documents/Trackmania/Config/Default.json"
+}
+
+show_report() {
+  local choice
+  choice="$(osascript -e 'on run argv' -e 'activate' -e 'display dialog (item 1 of argv) buttons {"Close", "Open GitHub", "Show in Finder"} default button "Show in Finder" with title "Trackmania 2020 Diagnostics"' \
+    -e 'return button returned of result' -e 'end run' "Your diagnostics report is ready.
+
+It holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, and how smoothly the game ran. It holds nothing personal, and nothing has been sent anywhere.
+
+To share it, attach the file to a new issue on GitHub." 2>/dev/null)" || return 0
+  case "$choice" in
+    'Show in Finder') open -R "$1" ;;
+    'Open GitHub') open -R "$1" && open "$ISSUE_URL" ;;
+  esac
+}
+
+# Runs in the background until the game has closed, then writes the report and says where it is.
+record() {
+  local report
+  session monitor "${LOGS}/session.tsv"
+  if ! test -f "${LOGS}/session.tsv" || test "$(wc -l <"${LOGS}/session.tsv")" -lt 2; then
+    echo 'The game did not run, so there is no report.'
+    return
+  fi
+  report="${LOGS}/trackmania-diagnostics-$(date +%Y-%m-%d-%H%M).txt"
+  write_report >"$report"
+  echo "The report is ${report}"
+  show_report "$report"
+}
+
 # Openplanet's installer only installs next to Trackmania.exe, so it needs the game's folder.
 install_openplanet() {
   local dir
@@ -190,14 +257,10 @@ install_openplanet() {
 # Gives the app Trackmania's icon, from the installed game or else from Ubisoft's CDN, so nothing
 # of Nadeo's is in this repository. See tools/app-icon.js.
 add_app_icon() {
-  local dir source work name size status
+  local source work name size status
   work="$(mktemp -d)"
   mkdir "${work}/AppIcon.iconset"
-  dir="$(game_dir)"
-  case "$dir" in
-    [Cc]:/*) dir="${WINEPREFIX}/drive_c/${dir#?:/}" ;;
-  esac
-  source="${dir%/}/Trackmania.exe"
+  source="$(game_folder)/Trackmania.exe"
   if ! test -f "$source"; then
     source="${work}/icon.ico"
     curl --fail --silent --location --max-time 30 --output "$source" "$ICON_URL" || true
@@ -214,30 +277,48 @@ add_app_icon() {
   return "$status"
 }
 
+bundle_id() {
+  plutil -extract CFBundleIdentifier raw -o - "${1}/Contents/Info.plist" 2>/dev/null || true
+}
+
 # A new app shows up in Spotlight and Launchpad only once macOS has noticed it, which can take
 # a while for one that a script wrote. Installers tell macOS about it themselves, and so does this.
 register_app() {
-  touch "$TM2020_APP"
-  if test -x "$LSREGISTER"; then "$LSREGISTER" -f "$TM2020_APP" || true; fi
-  mdimport "$TM2020_APP" 2>/dev/null || true
+  local bundle
+  for bundle in "$TM2020_APP" "$TM2020_DIAGNOSTICS_APP"; do
+    test -d "$bundle" || continue
+    touch "$bundle"
+    if test -x "$LSREGISTER"; then "$LSREGISTER" -f "$bundle" || true; fi
+    mdimport "$bundle" 2>/dev/null || true
+  done
+}
+
+# The diagnostics app has the same icon as the main one.
+share_icon() {
+  test -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" || return 0
+  test "$(bundle_id "$TM2020_DIAGNOSTICS_APP")" = "$DIAGNOSTICS_ID" || return 0
+  cp -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" "${TM2020_DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns"
 }
 
 # The game is usually installed after the app is made, so the app gets its icon on a later start.
 refresh_app_icon() {
   test ! -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" || return 0
-  test "$(plutil -extract CFBundleIdentifier raw -o - "${TM2020_APP}/Contents/Info.plist" 2>/dev/null)" = "$APP_ID" ||
-    return 0
-  if add_app_icon; then register_app; fi
+  test "$(bundle_id "$TM2020_APP")" = "$APP_ID" || return 0
+  if add_app_icon; then
+    share_icon
+    register_app
+  fi
 }
 
-# The app is a small script that runs this file's start command, with the folders this
-# installation uses written into it.
-write_app() {
-  local contents="${TM2020_APP}/Contents" found
-  if test -e "$TM2020_APP"; then
-    found="$(plutil -extract CFBundleIdentifier raw -o - "${contents}/Info.plist" 2>/dev/null || true)"
-    test "$found" = "$APP_ID" || fail "${TM2020_APP} is another app. Move it away, or set TM2020_APP to another path."
+check_bundle() {
+  if test -e "$1" && test "$(bundle_id "$1")" != "$2"; then
+    fail "${1} is another app. Move it away, or set TM2020_APP to another path."
   fi
+}
+
+# Makes an app whose program is the script on standard input.
+write_bundle() {
+  local bundle="$1" id="$2" name="$3" contents="${1}/Contents"
   mkdir -p "${contents}/MacOS" "${contents}/Resources"
   cat >"${contents}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -246,8 +327,8 @@ write_app() {
 <dict>
   <key>CFBundleExecutable</key><string>tm2020</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIdentifier</key><string>${APP_ID}</string>
-  <key>CFBundleName</key><string>Trackmania 2020</string>
+  <key>CFBundleIdentifier</key><string>${id}</string>
+  <key>CFBundleName</key><string>${name}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.racing-games</string>
@@ -257,44 +338,59 @@ write_app() {
 </dict>
 </plist>
 EOF
+  cat >"${contents}/MacOS/tm2020.partial"
+  chmod +x "${contents}/MacOS/tm2020.partial"
+  mv -f "${contents}/MacOS/tm2020.partial" "${contents}/MacOS/tm2020"
+}
+
+# The main app is a small script that runs this file's start command, with the folders this
+# installation uses written into it. The diagnostics app opens the main one with --record, so that
+# macOS sees the game as part of the main app, for example when it asks about access to Documents.
+write_app() {
+  check_bundle "$TM2020_APP" "$APP_ID"
+  check_bundle "$TM2020_DIAGNOSTICS_APP" "$DIAGNOSTICS_ID"
   {
     echo '#!/bin/bash'
     echo '# Starts Ubisoft Connect for Trackmania 2020. Written by bin/tm2020 app.'
-    printf 'export TM2020_ROOT=%q TM2020_SUPPORT=%q TM2020_CACHE=%q TM2020_RUNTIME=%q TM2020_APP=%q\n' \
-      "$TM2020_ROOT" "$TM2020_SUPPORT" "$TM2020_CACHE" "$TM2020_RUNTIME" "$TM2020_APP"
+    printf 'export TM2020_ROOT=%q TM2020_SUPPORT=%q TM2020_CACHE=%q TM2020_RUNTIME=%q TM2020_APP=%q TM2020_DIAGNOSTICS_APP=%q\n' \
+      "$TM2020_ROOT" "$TM2020_SUPPORT" "$TM2020_CACHE" "$TM2020_RUNTIME" "$TM2020_APP" "$TM2020_DIAGNOSTICS_APP"
     printf 'tm2020=%q\n' "${PROJECT}/bin/tm2020"
     printf 'log=%q\n' "${LOGS}/start.log"
     cat <<'SH'
 mkdir -p "$(dirname "$log")"
-if ! "$tm2020" start >"$log" 2>&1; then
+# Trackmania 2020 Diagnostics opens this app with --record.
+if ! "$tm2020" start "$@" >"$log" 2>&1; then
   osascript -e 'on run argv' \
     -e 'display alert "Trackmania 2020 could not start" message ((item 1 of argv) & return & return & "The log is " & (item 2 of argv)) as critical' \
     -e 'end run' "$(tail -n 1 "$log")" "$log" >/dev/null
 fi
 SH
-  } >"${contents}/MacOS/tm2020.partial"
-  chmod +x "${contents}/MacOS/tm2020.partial"
-  mv -f "${contents}/MacOS/tm2020.partial" "${contents}/MacOS/tm2020"
-  add_app_icon || true
+  } | write_bundle "$TM2020_APP" "$APP_ID" 'Trackmania 2020'
+  {
+    echo '#!/bin/bash'
+    echo '# Opens Trackmania 2020 so that it records how the game runs. Written by bin/tm2020 app.'
+    printf 'exec open -n -a %q --args --record\n' "$TM2020_APP"
+  } | write_bundle "$TM2020_DIAGNOSTICS_APP" "$DIAGNOSTICS_ID" 'Trackmania 2020 Diagnostics'
+  if add_app_icon; then share_icon; fi
   register_app
   echo "The app is ${TM2020_APP}"
+  echo "To record how the game runs, open ${TM2020_DIAGNOSTICS_APP} instead."
 }
 
 uninstall() {
-  local answer server app=''
-  if test "$(plutil -extract CFBundleIdentifier raw -o - "${TM2020_APP}/Contents/Info.plist" 2>/dev/null)" = "$APP_ID"; then
-    app="$TM2020_APP"
-  fi
+  local answer server apps=()
+  if test "$(bundle_id "$TM2020_APP")" = "$APP_ID"; then apps+=("$TM2020_APP"); fi
+  if test "$(bundle_id "$TM2020_DIAGNOSTICS_APP")" = "$DIAGNOSTICS_ID"; then apps+=("$TM2020_DIAGNOSTICS_APP"); fi
   echo 'This removes Ubisoft Connect, Trackmania and everything else this project installed:'
   printf '  %s\n' "${TM2020_ROOT}/prefix" "${TM2020_ROOT}/dxvk-cache" "${TM2020_ROOT}/logs" \
-    "$TM2020_SUPPORT" "$TM2020_CACHE" ${app:+"$app"}
+    "$TM2020_SUPPORT" "$TM2020_CACHE" ${apps[@]+"${apps[@]}"}
   echo 'Your game settings, maps and replays in ~/Documents/Trackmania stay.'
   read -r -p 'Type yes to remove all of this: ' answer || true
   test "$answer" = yes || fail 'Nothing was removed.'
   for server in "${TM2020_SUPPORT}"/runtime/*/bin/wineserver "${TM2020_RUNTIME}/bin/wineserver"; do
     if test -x "$server"; then "$server" -k 2>/dev/null || true; fi
   done
-  if test -n "$app"; then rm -rf "$app"; fi
+  if test "${#apps[@]}" -gt 0; then rm -rf "${apps[@]}"; fi
   # Removing a folder never follows the prefix's links to your own folders.
   rm -rf "${TM2020_ROOT}/prefix" "${TM2020_ROOT}/dxvk-cache" "${TM2020_ROOT}/logs" \
     "${TM2020_SUPPORT}/runtime" "${TM2020_SUPPORT}/launcher" "$TM2020_CACHE"
@@ -307,15 +403,17 @@ usage() {
 usage: $(basename "$0") <command>
 
   start            Start Ubisoft Connect in the background, as the app does
+  start --record   Start it the same way, and record how the game runs. When the game
+                   closes, write a report and show it, as Trackmania 2020 Diagnostics does
   connect          Start Connect and wait until it closes
+  diag             Start Connect with a recording, and wait until it closes
+  report           Show the report of the last recording again
   stop             Stop Connect and the game
   openplanet FILE  Install Openplanet with its installer, while the game is closed
   check-download   Tell whether this network lets Connect download from Ubisoft
-  diag             Start Connect, and record frame rate, CPU and GPU use while you play
-  report           Show what the last diag session recorded
   prepare          Install Connect if it is missing, and set up the prefix
   install          Run Connect's installer again
-  app              Make the Trackmania 2020 app, which runs start
+  app              Make the Trackmania 2020 and Trackmania 2020 Diagnostics apps
   uninstall        Remove Connect, the game and everything else this project installed
 EOF
   exit 2
@@ -323,11 +421,19 @@ EOF
 
 case "${1:-}" in
   start)
+    case "${2:-}" in
+      '' | --record) ;;
+      *) usage ;;
+    esac
     require_runtime
+    if test "${2:-}" = --record; then prepare_recording; fi
     prepare_connect
     start_helper
     refresh_app_icon
-    # Connect keeps running after this script and the app are done.
+    # The recording and Connect keep running after this script and the app are done.
+    if test "${2:-}" = --record; then
+      record </dev/null >>"${LOGS}/diagnostics.log" 2>&1 &
+    fi
     "$WINE" "$CONNECT_EXE" </dev/null >"${LOGS}/connect.log" 2>&1 &
     ;;
   connect)
@@ -350,16 +456,14 @@ case "${1:-}" in
     ;;
   diag)
     require_runtime
+    prepare_recording
     prepare_connect
     start_helper
-    export WINEDEBUG="fixme-all,+timestamp,+pid,+fps${TM2020_TRACE:+,${TM2020_TRACE}}"
-    export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv"
-    : >"${LOGS}/frametimes.tsv"
-    python3 -I "${PROJECT}/tools/session.py" monitor "${LOGS}/session.tsv" &
+    record </dev/null >>"${LOGS}/diagnostics.log" 2>&1 &
     exec "$WINE" "$CONNECT_EXE" >"${LOGS}/connect.log" 2>&1
     ;;
   report)
-    python3 -I "${PROJECT}/tools/session.py" report "${LOGS}/session.tsv" "${LOGS}/connect.log" "${LOGS}/frametimes.tsv"
+    write_report
     ;;
   prepare)
     require_runtime

@@ -16,6 +16,7 @@ export TM2020_ROOT="${HOME}/Games/TM2020"
 export TM2020_SUPPORT="${HOME}/Library/Application Support/Trackmania2020"
 export TM2020_CACHE="${HOME}/Library/Caches/Trackmania2020"
 export TM2020_APP="${HOME}/Applications/Trackmania 2020.app"
+readonly DIAGNOSTICS_APP="${HOME}/Applications/Trackmania 2020 Diagnostics.app"
 export TM2020_REPO="file://${WORK}/repo"
 export TM2020_ICON_URL="file://${WORK}/icon.ico"
 export PATH="${WORK}/bin:${PATH}"
@@ -59,7 +60,9 @@ printf '#!/bin/sh\ntest "$1" = -l && exec /usr/bin/osascript "$@"\nprintf "%%s\\
 # Telling macOS about the app is written down too, so the test app never reaches its databases.
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/registered.log"\n' "$WORK" >"${WORK}/bin/lsregister"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/indexed.log"\n' "$WORK" >"${WORK}/bin/mdimport"
-chmod +x "${WORK}/bin/arch" "${WORK}/bin/osascript" "${WORK}/bin/lsregister" "${WORK}/bin/mdimport"
+# So is opening an app.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/opened.log"\n' "$WORK" >"${WORK}/bin/open"
+chmod +x "${WORK}/bin/arch" "${WORK}/bin/osascript" "${WORK}/bin/lsregister" "${WORK}/bin/mdimport" "${WORK}/bin/open"
 export LSREGISTER="${WORK}/bin/lsregister"
 
 # The icon on the CDN is an .ico file with a PNG in it. This one has macOS's generic app icon.
@@ -117,7 +120,7 @@ expect_output "Trackmania2020-MacOS ${VERSION} is installed"
 grep -qxF -- '--version' "${WORK}/wine.log" || fail 'the runtime was not tried before it was installed'
 cmp -s "${STANDIN}/bin/wine" "${RUNTIME}/bin/wine" || fail 'the runtime is not installed'
 test ! -e "${TM2020_CACHE}/${ARCHIVE##*/}" || fail 'the downloaded archive was left behind'
-for file in bin/tm2020 config/dxvk.conf tools/session.py tools/app-icon.js VERSION LICENSE; do
+for file in bin/tm2020 config/dxvk.conf tools/session.js tools/app-icon.js VERSION LICENSE; do
   cmp -s "${PROJECT}/${file}" "${LAUNCHER}/${file}" || fail "the launcher has no copy of ${file}"
 done
 cmp -s "${RUNTIME}/lib/dxvk/x64/d3d11.dll" "${PREFIX}/drive_c/windows/system32/d3d11.dll" ||
@@ -132,6 +135,20 @@ grep -qxF -- "${TM2020_APP}" "${WORK}/indexed.log" || fail 'Spotlight was not as
 bash -n "${TM2020_APP}/Contents/MacOS/tm2020" || fail "the app's script is broken"
 grep -qxF "tm2020=${LAUNCHER// /\\ }/bin/tm2020" "${TM2020_APP}/Contents/MacOS/tm2020" ||
   fail "the app doesn't run the launcher: $(cat "${TM2020_APP}/Contents/MacOS/tm2020")"
+# shellcheck disable=SC2016 # The app's own script expands these.
+grep -qF '"$tm2020" start "$@"' "${TM2020_APP}/Contents/MacOS/tm2020" || fail "the app doesn't pass on --record"
+
+# Trackmania 2020 Diagnostics opens the main app with --record, so the game still runs as part of it.
+test "$(plutil -extract CFBundleIdentifier raw -o - "${DIAGNOSTICS_APP}/Contents/Info.plist")" = \
+  local.trackmania2020-macos.diagnostics || fail 'the diagnostics app has the wrong identifier'
+plutil -lint "${DIAGNOSTICS_APP}/Contents/Info.plist" >/dev/null || fail "the diagnostics app's Info.plist is broken"
+grep -qxF -- "-f ${DIAGNOSTICS_APP}" "${WORK}/registered.log" || fail 'the diagnostics app was not registered'
+cmp -s "${TM2020_APP}/Contents/Resources/AppIcon.icns" "${DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns" ||
+  fail 'the diagnostics app has another icon'
+bash -n "${DIAGNOSTICS_APP}/Contents/MacOS/tm2020" || fail "the diagnostics app's script is broken"
+expect_exit 0 "${DIAGNOSTICS_APP}/Contents/MacOS/tm2020"
+grep -qxF -- "-n -a ${TM2020_APP} --args --record" "${WORK}/opened.log" ||
+  fail "the diagnostics app did not open the main app: $(cat "${WORK}/opened.log" 2>/dev/null)"
 
 expect_exit 0 "${PROJECT}/install.sh"
 expect_output "The runtime ${VERSION} is already installed"
@@ -168,7 +185,7 @@ test -d "$PREFIX" || fail 'uninstall removed the prefix without a yes'
 
 printf 'yes\n' >"${WORK}/answer"
 INPUT="${WORK}/answer" expect_exit 0 "${LAUNCHER}/bin/tm2020" uninstall
-for gone in "$TM2020_ROOT" "$TM2020_SUPPORT" "$TM2020_CACHE" "$TM2020_APP"; do
+for gone in "$TM2020_ROOT" "$TM2020_SUPPORT" "$TM2020_CACHE" "$TM2020_APP" "$DIAGNOSTICS_APP"; do
   test ! -e "$gone" || fail "uninstall left ${gone}"
 done
 test -f "${HOME}/Documents/Trackmania/replay" || fail "uninstall removed the user's Documents"

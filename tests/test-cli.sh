@@ -63,6 +63,7 @@ touch "${TM2020_RUNTIME}/libexec/connect-idle.exe"
 cat >"${TM2020_RUNTIME}/bin/wine" <<SH
 #!/bin/sh
 printf '%s\n' "\$WINEDLLOVERRIDES \$*" >>"${WORK}/wine.log"
+test -z "\$TM2020_FRAMETIME_LOG" || printf '%s\n' "\$TM2020_FRAMETIME_LOG \$*" >>"${WORK}/recorded.log"
 SH
 cp "${TM2020_RUNTIME}/bin/wine" "${TM2020_RUNTIME}/bin/wineserver"
 chmod +x "${TM2020_RUNTIME}/bin/wine" "${TM2020_RUNTIME}/bin/wineserver"
@@ -137,5 +138,80 @@ mv "${WORK}/system.reg" "${PREFIX}/system.reg"
 expect_exit 0 "$TM2020" install
 if grep -qF 'wineboot' "${WORK}/wine.log"; then fail 'a finished prefix was set up again'; fi
 grep -qF 'UbisoftConnectInstaller.exe /S' "${WORK}/wine.log" || fail "Connect's installer did not run"
+
+# A recording starts Connect with the frame time log, and a recorder that ends without a report
+# when the game never ran. Here the recorder's JavaScript only writes down that it was asked.
+readonly LOGS="${TM2020_ROOT}/logs"
+mkdir -p "${WORK}/stubs"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/osascript.log"\n' "$WORK" >"${WORK}/stubs/osascript"
+chmod +x "${WORK}/stubs/osascript"
+expect_exit 2 "$TM2020" start --loud
+PATH="${WORK}/stubs:${PATH}" expect_exit 0 "$TM2020" start --record
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  grep -qF 'did not run' "${LOGS}/diagnostics.log" 2>/dev/null && grep -qF 'UbisoftConnect.exe' "${WORK}/recorded.log" 2>/dev/null &&
+    break
+  sleep 0.2
+done
+grep -qF 'session.js monitor' "${WORK}/osascript.log" || fail 'the recorder did not start'
+grep -qF 'did not run' "${LOGS}/diagnostics.log" || fail "the recorder did not end: $(cat "${LOGS}/diagnostics.log")"
+grep -qF "${LOGS}/frametimes.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
+  fail 'Connect was started without the frame time log'
+test -f "${LOGS}/frametimes.tsv" || fail 'the frame time log was not made'
+
+# The recorder samples while the game runs, and stops once it has gone. A sleep that calls itself
+# Trackmania.exe stands in for the game, unless the real one is running.
+if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
+  (exec -a 'C:\Games\Trackmania\Trackmania.exe' /bin/sleep 2) &
+  TM2020_SAMPLE_SECONDS=0.2 osascript -l JavaScript "${PROJECT}/tools/session.js" monitor "${WORK}/session.tsv"
+  test "$(wc -l <"${WORK}/session.tsv")" -ge 4 || fail "the game was not sampled: $(cat "${WORK}/session.tsv")"
+  awk -F '\t' 'NR > 1 && ($2 == "" || $11 == "" || $13 == "") {exit 1}' "${WORK}/session.tsv" ||
+    fail "a sample is missing a column: $(cat "${WORK}/session.tsv")"
+fi
+
+# The report comes from a recording. Three minutes of the game at 7 ms a frame, with a loading
+# screen at the start and two freezes in play, and a few frames from another program.
+awk 'BEGIN {
+  t = 1800000000
+  for (i = 0; i < 25700; i++) {
+    dt = i < 10 ? 200000 : i == 10 ? 800000 : i == 8600 ? 80000 : i == 17200 ? 120000 : 7000
+    t += dt / 1e6
+    printf "4242\t%.3f\t%d\t20\n", t, dt
+  }
+  for (i = 0; i < 50; i++) printf "77\t%.3f\t16000\t10\n", 1800000000 + i, 16000
+}' >"${LOGS}/frametimes.tsv"
+awk 'BEGIN {
+  print "time\tgame_cpu\twineserver_cpu\tother_wine_cpu\tthreads\ttop_threads\tgpu_device\tgpu_renderer\tgpu_tiler\tmemory_mb\tthermal\tlow_power\tpower"
+  for (i = 0; i < 90; i++) printf "%d\t230.0\t8.0\t1.0\t60\t95,30,20\t70\t68\t50\t900\t%d\t0\tac\n", 1800000000 + i * 2, (i >= 60)
+}' >"${LOGS}/session.tsv"
+printf 'Trackmania2020-MacOS runtime 9.9.9\nCommit 0123456789abcdef with local changes\n' >"${TM2020_RUNTIME}/build-info.txt"
+# The game's folder is the one Connect recorded above. Its settings hold more than the report may show.
+mkdir -p "${PREFIX}/drive_c/users/someone/Games/Trackmania" "${PREFIX}/drive_c/users/$(id -un)/Documents/Trackmania/Config"
+touch "${PREFIX}/drive_c/users/someone/Games/Trackmania/Openplanet.dll"
+cat >"${PREFIX}/drive_c/users/$(id -un)/Documents/Trackmania/Config/Default.json" <<'JSON'
+{"Display": {"DisplayMode": "fullscreen", "ScreenSizeFS": "1800 1169", "MaxFps": 150, "Shadows": "high",
+  "Adapter": "secret adapter", "Customize": {"nested": "secret"}}, "Account": "secret@example.com"}
+JSON
+expect_exit 0 "$TM2020" report
+expect_output "Launcher      Trackmania2020-MacOS $(cat "${PROJECT}/VERSION")"
+expect_output 'Runtime       9.9.9, commit 0123456 with local changes'
+expect_output 'Openplanet    installed'
+expect_output 'Game settings DisplayMode fullscreen, ScreenSizeFS 1800 1169, MaxFps 150, Shadows high'
+expect_output 'Outside loading screens  median 142.9 FPS, 1% low 142.9'
+expect_output 'Freezes over 50 ms       2 outside loading screens'
+expect_output 'Longest freezes          2:03 120 ms, 1:02 80 ms'
+expect_output 'Loading and map changes  1, at 0:00'
+expect_output 'Heat          fair 33% of the time, otherwise nominal'
+expect_output 'game, all threads                    median 230'
+
+# Nothing that names the person or this Mac may get in, whatever the files around it hold.
+private=("secret" "/Users/" "$HOME" "$WORK" "$(scutil --get ComputerName 2>/dev/null || true)"
+  "$(scutil --get LocalHostName 2>/dev/null || true)"
+  "$(ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*"IOPlatformSerialNumber" = "\(.*\)"/\1/p')")
+while IFS= read -r serial; do private+=("$serial"); done < <(system_profiler -json SPDisplaysDataType 2>/dev/null |
+  sed -n 's/.*"_spdisplays_display-serial-number" : "\(.*\)".*/\1/p')
+for text in "${private[@]}"; do
+  if test "${#text}" -ge 5 && grep -qF -- "$text" "${WORK}/output"; then fail "the report holds '${text}'"; fi
+done
+if grep -qwF -- "$(id -un)" "${WORK}/output"; then fail 'the report holds the user name'; fi
 
 echo 'bin/tm2020 tests passed'
