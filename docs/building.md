@@ -7,6 +7,7 @@
 - `tools/build-runtime.sh` builds the runtime, and `tools/package.sh` packs it for a release.
 - `tools/app-icon.js` copies Trackmania's icon for the app with osascript's JavaScript, out of `Trackmania.exe` or, before the game is installed, out of the copy that Connect downloads from Ubisoft's CDN.
 - `tools/connect-idle.c` minimizes Connect during play, and is built into the runtime.
+- `tools/badge-icon.js` puts a badge on that icon for Trackmania 2020 Diagnostics, with one of macOS's SF Symbols.
 - `tools/session.js` records a play session and writes its report, for Trackmania 2020 Diagnostics and `bin/tm2020 diag` and `report`.
 - `config/sources.json` pins every source the runtime is built from.
 - `config/dxvk.conf` holds the DXVK settings for each program.

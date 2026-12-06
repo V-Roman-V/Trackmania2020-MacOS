@@ -254,25 +254,38 @@ install_openplanet() {
   echo 'Done. In the game, press F3 to open Openplanet. On most Mac keyboards that is fn and F3.'
 }
 
+# Makes an app's icon file out of a PNG, in the sizes macOS asks for.
+write_icns() {
+  local iconset="${1%.png}.iconset" name size
+  mkdir -p "$iconset"
+  for name in 16x16:16 16x16@2x:32 32x32:32 32x32@2x:64 128x128:128 128x128@2x:256 256x256:256; do
+    size="${name#*:}"
+    sips -z "$size" "$size" "$1" --out "${iconset}/icon_${name%:*}.png" >/dev/null || return
+  done
+  iconutil -c icns "$iconset" -o "$2"
+}
+
 # Gives the app Trackmania's icon, from the installed game or else from Ubisoft's CDN, so nothing
-# of Nadeo's is in this repository. See tools/app-icon.js.
+# of Nadeo's is in this repository. Trackmania 2020 Diagnostics gets the same icon with a badge, or
+# without one if drawing it fails. See tools/app-icon.js and tools/badge-icon.js.
 add_app_icon() {
-  local source work name size status
+  local source work status
   work="$(mktemp -d)"
-  mkdir "${work}/AppIcon.iconset"
   source="$(game_folder)/Trackmania.exe"
   if ! test -f "$source"; then
     source="${work}/icon.ico"
     curl --fail --silent --location --max-time 30 --output "$source" "$ICON_URL" || true
   fi
-  # Each step runs only if the one before it worked. The app keeps working without an icon.
+  # Each step runs only if the one before it worked. The apps keep working without an icon.
   osascript -l JavaScript "${PROJECT}/tools/app-icon.js" "$source" "${work}/icon.png" 2>/dev/null &&
-    for name in 16x16:16 16x16@2x:32 32x32:32 32x32@2x:64 128x128:128 128x128@2x:256 256x256:256; do
-      size="${name#*:}"
-      sips -z "$size" "$size" "${work}/icon.png" --out "${work}/AppIcon.iconset/icon_${name%:*}.png" >/dev/null
-    done &&
-    iconutil -c icns "${work}/AppIcon.iconset" -o "${TM2020_APP}/Contents/Resources/AppIcon.icns"
+    write_icns "${work}/icon.png" "${TM2020_APP}/Contents/Resources/AppIcon.icns"
   status=$?
+  if test "$status" = 0 && test "$(bundle_id "$TM2020_DIAGNOSTICS_APP")" = "$DIAGNOSTICS_ID"; then
+    if ! osascript -l JavaScript "${PROJECT}/tools/badge-icon.js" "${work}/icon.png" "${work}/badged.png" 2>/dev/null; then
+      cp "${work}/icon.png" "${work}/badged.png"
+    fi
+    write_icns "${work}/badged.png" "${TM2020_DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns" || true
+  fi
   rm -rf "$work"
   return "$status"
 }
@@ -293,21 +306,11 @@ register_app() {
   done
 }
 
-# The diagnostics app has the same icon as the main one.
-share_icon() {
-  test -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" || return 0
-  test "$(bundle_id "$TM2020_DIAGNOSTICS_APP")" = "$DIAGNOSTICS_ID" || return 0
-  cp -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" "${TM2020_DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns"
-}
-
 # The game is usually installed after the app is made, so the app gets its icon on a later start.
 refresh_app_icon() {
   test ! -f "${TM2020_APP}/Contents/Resources/AppIcon.icns" || return 0
   test "$(bundle_id "$TM2020_APP")" = "$APP_ID" || return 0
-  if add_app_icon; then
-    share_icon
-    register_app
-  fi
+  if add_app_icon; then register_app; fi
 }
 
 check_bundle() {
@@ -371,7 +374,7 @@ SH
     echo '# Opens Trackmania 2020 so that it records how the game runs. Written by bin/tm2020 app.'
     printf 'exec open -n -a %q --args --record\n' "$TM2020_APP"
   } | write_bundle "$TM2020_DIAGNOSTICS_APP" "$DIAGNOSTICS_ID" 'Trackmania 2020 Diagnostics'
-  if add_app_icon; then share_icon; fi
+  add_app_icon || true
   register_app
   echo "The app is ${TM2020_APP}"
   echo "To record how the game runs, open ${TM2020_DIAGNOSTICS_APP} instead."

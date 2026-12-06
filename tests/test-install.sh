@@ -120,7 +120,7 @@ expect_output "Trackmania2020-MacOS ${VERSION} is installed"
 grep -qxF -- '--version' "${WORK}/wine.log" || fail 'the runtime was not tried before it was installed'
 cmp -s "${STANDIN}/bin/wine" "${RUNTIME}/bin/wine" || fail 'the runtime is not installed'
 test ! -e "${TM2020_CACHE}/${ARCHIVE##*/}" || fail 'the downloaded archive was left behind'
-for file in bin/tm2020 config/dxvk.conf tools/session.js tools/app-icon.js VERSION LICENSE; do
+for file in bin/tm2020 config/dxvk.conf tools/session.js tools/app-icon.js tools/badge-icon.js VERSION LICENSE; do
   cmp -s "${PROJECT}/${file}" "${LAUNCHER}/${file}" || fail "the launcher has no copy of ${file}"
 done
 cmp -s "${RUNTIME}/lib/dxvk/x64/d3d11.dll" "${PREFIX}/drive_c/windows/system32/d3d11.dll" ||
@@ -143,8 +143,11 @@ test "$(plutil -extract CFBundleIdentifier raw -o - "${DIAGNOSTICS_APP}/Contents
   local.trackmania2020-macos.diagnostics || fail 'the diagnostics app has the wrong identifier'
 plutil -lint "${DIAGNOSTICS_APP}/Contents/Info.plist" >/dev/null || fail "the diagnostics app's Info.plist is broken"
 grep -qxF -- "-f ${DIAGNOSTICS_APP}" "${WORK}/registered.log" || fail 'the diagnostics app was not registered'
-cmp -s "${TM2020_APP}/Contents/Resources/AppIcon.icns" "${DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns" ||
-  fail 'the diagnostics app has another icon'
+sips -g pixelWidth "${DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns" 2>/dev/null | grep -qF 'pixelWidth: 256' ||
+  fail 'the diagnostics app has no icon'
+if cmp -s "${TM2020_APP}/Contents/Resources/AppIcon.icns" "${DIAGNOSTICS_APP}/Contents/Resources/AppIcon.icns"; then
+  fail "the diagnostics app's icon has no badge"
+fi
 bash -n "${DIAGNOSTICS_APP}/Contents/MacOS/tm2020" || fail "the diagnostics app's script is broken"
 expect_exit 0 "${DIAGNOSTICS_APP}/Contents/MacOS/tm2020"
 grep -qxF -- "-n -a ${TM2020_APP} --args --record" "${WORK}/opened.log" ||
