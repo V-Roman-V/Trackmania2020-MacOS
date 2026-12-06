@@ -8,7 +8,7 @@ It doesn't change what you can play. Trackmania has two kinds of access: Starter
 
 This is an independent community project, not affiliated with Nadeo or Ubisoft. The game and Connect are not redistributed here. Connect downloads from Ubisoft, and you sign in with your own Ubisoft account.
 
-It has only been tested on one Mac so far, an M5 Pro with macOS 27.0.1. Players install a prebuilt runtime from the GitHub release with `install.sh`. This page builds the runtime yourself instead.
+It was developed and measured on an M5 Pro with macOS 27.0.1. Reports from other Macs are in [Tested Macs](about.md#tested-macs). Players install a prebuilt runtime from the GitHub release with `install.sh`. This page builds the runtime yourself instead.
 
 | Part | Status |
 | --- | --- |
