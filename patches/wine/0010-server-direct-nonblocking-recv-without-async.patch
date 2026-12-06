@@ -12,9 +12,17 @@ Because a non-overlapped recv on a non-blocking socket can never return
 STATUS_PENDING, wineserver does not need to allocate an async object or wait
 handle when called from IOCTL_AFD_WINE_RECVMSG with no APC/IOCP context.
 Passing force_async=2 signals this safe direct path: wineserver still checks
-rd_shutdown, reset, and read_q, clears pending/reported read events, and calls
-sock_reselect(), then returns STATUS_ALERTED with wait=0 so the client runs
-try_recv() and skips the second wineserver round-trip.
+rd_shutdown, reset, and read_q, clears pending/reported read events, and
+updates the poll mask, then returns STATUS_ALERTED with wait=0 so the client
+runs try_recv() and skips the second wineserver round-trip.
+
+The direct path is taken only when nothing watches the socket for input: no
+WSAEventSelect / WSAAsyncSelect interest that needs POLLIN and no pending
+select() / WSAPoll on it. The async path keeps POLLIN off while the alerted
+async sits in read_q and reselects when it completes; without that async,
+watching for POLLIN would report the data the client is about to read as a new
+FD_READ, a wake-up with nothing to read for almost every packet. Sockets that
+are watched for input keep the async path.
 
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
@@ -60,8 +68,7 @@ try_recv() and skips the second wineserver round-trip.
          }
 --- a/server/sock.c
 +++ b/server/sock.c
-@@ -3930,12 +3930,14 @@ DECL_HANDLER(recv_socket)
-     unsigned int status = STATUS_PENDING;
+@@ -3930,11 +3930,13 @@ DECL_HANDLER(recv_socket)
      timeout_t timeout = 0;
      struct async *async;
      struct fd *fd;
@@ -85,7 +92,7 @@ try_recv() and skips the second wineserver round-trip.
              check_fd_events( sock->fd, req->oob && !is_oobinline( sock ) ? POLLPRI : POLLIN ))
          {
              /* Give the client opportunity to complete synchronously.
-@@ -3964,12 +3966,23 @@ DECL_HANDLER(recv_socket)
+@@ -3964,12 +3966,32 @@ DECL_HANDLER(recv_socket)
          }
      }
  
@@ -98,13 +105,22 @@ try_recv() and skips the second wineserver round-trip.
  
 +    if (status == STATUS_ALERTED && direct_ok && sock->nonblocking)
 +    {
-+        sock_reselect( sock );
-+        set_error( STATUS_ALERTED );
-+        reply->wait = 0;
-+        reply->options = get_fd_options( fd );
-+        reply->nonblocking = 1;
-+        release_object( sock );
-+        return;
++        /* Without an alerted async in read_q, watching for POLLIN would report the data
++         * the client is about to read as a new FD_READ or poll result. Complete directly
++         * only if nothing watches this socket for input, so the poll mask is the same one
++         * the async path would set. */
++        int ev = sock_get_poll_events( fd );
++
++        if (ev != -1 && !(ev & (POLLIN | POLLPRI)))
++        {
++            set_fd_events( fd, ev );
++            set_error( STATUS_ALERTED );
++            reply->wait = 0;
++            reply->options = get_fd_options( fd );
++            reply->nonblocking = 1;
++            release_object( sock );
++            return;
++        }
 +    }
 +
      if ((async = create_request_async( fd, get_fd_comp_flags( fd ), &req->async, 0 )))

@@ -1,5 +1,6 @@
 /* Checks non-blocking, blocking, and overlapped socket recv semantics (UDP and TCP),
- * and benchmarks repeated non-blocking recvfrom() WSAEWOULDBLOCK polls.
+ * that reading data FD_READ announced does not announce it again, and benchmarks
+ * repeated non-blocking recvfrom() WSAEWOULDBLOCK polls.
  * Run with: wine sockcheck.exe */
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -21,7 +22,7 @@ int main( void )
     int addrlen = sizeof(addr), fromlen = sizeof(from);
     u_long nb = 1;
     char buf[64];
-    int ret, i, errors = 0;
+    int ret, i, errors = 0, lost = 0, extra_wakes = 0;
     WSAEVENT ev;
     WSANETWORKEVENTS ne;
     WSAOVERLAPPED ov = {0};
@@ -80,6 +81,26 @@ int main( void )
     errors += check( "WSAEventSelect FD_READ re-armed",
                      WaitForSingleObject( ev, 1000 ) == WAIT_OBJECT_0 );
     recvfrom( s_recv, buf, sizeof(buf), 0, NULL, NULL );
+
+    /* Reading data that FD_READ announced must not announce it again: an event-driven
+     * receiver would wake a second time for every packet and find nothing to read. */
+    WSAEnumNetworkEvents( s_recv, ev, &ne );
+    while (recvfrom( s_recv, buf, sizeof(buf), 0, NULL, NULL ) > 0) {}
+    for (i = 0; i < 50; i++)
+    {
+        sendto( s_send, "x", 1, 0, (struct sockaddr *)&addr, sizeof(addr) );
+        if (WaitForSingleObject( ev, 1000 ) != WAIT_OBJECT_0) lost++;
+        WSAEnumNetworkEvents( s_recv, ev, &ne );
+        while (recvfrom( s_recv, buf, sizeof(buf), 0, NULL, NULL ) > 0) {}
+        if (WaitForSingleObject( ev, 15 ) == WAIT_OBJECT_0)
+        {
+            extra_wakes++;
+            WSAEnumNetworkEvents( s_recv, ev, &ne );
+            while (recvfrom( s_recv, buf, sizeof(buf), 0, NULL, NULL ) > 0) {}
+        }
+    }
+    printf( "  50 packets: %d lost FD_READ, %d FD_READ after draining\n", lost, extra_wakes );
+    errors += check( "WSAEventSelect no FD_READ after draining", !lost && !extra_wakes );
     WSAEventSelect( s_recv, NULL, 0 );
     WSACloseEvent( ev );
 
@@ -126,8 +147,16 @@ int main( void )
     closesocket( accepted );
     closesocket( listener );
 
-    /* 4. Benchmark: 5000 non-blocking empty UDP recvfrom polls */
+    /* 4. Benchmark: 5000 non-blocking empty UDP recvfrom polls. The checks above leave the
+     * CPU idle for most of a second, and right after that a call costs about twice as much,
+     * so poll for 300 ms first and time only the steady state. */
     QueryPerformanceFrequency( &freq );
+    QueryPerformanceCounter( &start );
+    do
+    {
+        recvfrom( s_recv, buf, sizeof(buf), 0, NULL, NULL );
+        QueryPerformanceCounter( &end );
+    } while (end.QuadPart - start.QuadPart < freq.QuadPart * 3 / 10);
     QueryPerformanceCounter( &start );
     for (i = 0; i < 5000; i++)
     {
