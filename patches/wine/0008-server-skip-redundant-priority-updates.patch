@@ -1,31 +1,28 @@
 Subject: server: Skip redundant process and thread priority updates on macOS.
 
 Trackmania 2020 calls SetPriorityClass repeatedly during play. In wineserver,
-set_process_priority() and set_process_base_priority() walk every thread in the
-process even when the priority did not change, and on macOS apply_thread_priority()
-issues six Mach kernel RPCs per thread (mach_port_extract_right, four
-thread_policy_set calls, and mach_port_deallocate).
+set_process_priority() walks every thread in the process even when the priority
+class did not change, and on macOS apply_thread_priority() issues six Mach kernel
+RPCs per thread (mach_port_extract_right, four thread_policy_set calls, and
+mach_port_deallocate).
 
 With ~90 game threads, each redundant call issued ~540 Mach RPCs on the single-
 threaded wineserver, accounting for 35-38% of wineserver's active CPU time during
 gameplay.
 
-Return early when the process priority/base_priority is unchanged, and cache the
-last applied Mach priority state on struct thread so apply_thread_priority() only
-makes Mach RPCs when the thread's policy actually changes.
+Return early from set_process_priority() when the priority class and base priority
+are unchanged, and cache the last applied Mach priority state on struct thread so
+apply_thread_priority() only makes Mach RPCs when the thread's policy actually
+changes.
+
+set_process_base_priority() still walks the threads when the value is unchanged:
+init_process_tracing() in server/mach.c calls it with the current value to apply the
+priorities of threads that started before the task port arrived, such as the main
+thread. The per-thread cache keeps that walk cheap.
 
 --- a/server/process.c
 +++ b/server/process.c
-@@ -1616,6 +1616,8 @@ void set_process_base_priority( struct process *process, int base_priority )
-         return;
-     }
- 
-+    if (process->base_priority == base_priority) return;
-+
-     process->base_priority = base_priority;
- 
-     LIST_FOR_EACH_ENTRY( thread, &process->thread_list, struct thread, proc_entry )
-@@ -1628,8 +1630,6 @@ static void set_process_priority( struct process *process, int priority )
+@@ -1628,8 +1628,6 @@ static void set_process_priority( struct process *process, int priority )
  {
      int base_priority;
  
@@ -34,7 +31,7 @@ makes Mach RPCs when the thread's policy actually changes.
      switch (priority)
      {
      case PROCESS_PRIOCLASS_IDLE:
-@@ -1654,6 +1654,10 @@ static void set_process_priority( struct process *process, int priority )
+@@ -1654,6 +1652,10 @@ static void set_process_priority( struct process *process, int priority )
          base_priority = 8;
      }
  
