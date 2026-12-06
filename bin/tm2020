@@ -231,30 +231,32 @@ write_report() {
 
 show_report() {
   local choice
-  choice="$(osascript -e 'on run argv' -e 'activate' -e 'display dialog (item 1 of argv) buttons {"Close", "Open GitHub", "Show in Finder"} default button "Show in Finder" with title "Trackmania 2020 Diagnostics"' \
+  choice="$(osascript -e 'on run argv' -e 'activate' -e 'display dialog (item 1 of argv) buttons {"Close", "Show in Finder", "Share on GitHub"} default button "Share on GitHub" with title "Trackmania 2020 Diagnostics"' \
     -e 'return button returned of result' -e 'end run' "Your diagnostics report is ready.
 
-It holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, and how smoothly the game ran. It holds nothing personal, and nothing has been sent anywhere.
-
-To share it, attach the file to a new issue on GitHub." 2>/dev/null)" || return 0
+To share it, choose Share on GitHub and drag the file into the new issue." 2>/dev/null)" || return 0
+  # Finder comes last, so its window with the file is in front, ready to drag.
   case "$choice" in
     'Show in Finder') open -R "$1" ;;
-    'Open GitHub') open -R "$1" && open "$ISSUE_URL" ;;
+    'Share on GitHub') open "$ISSUE_URL" && open -R "$1" ;;
   esac
 }
 
-# Runs in the background until the game has closed, then writes the report and says where it is.
+# Runs in the background as long as Connect does. Each time the game closes, it writes a report on
+# that run and shows it, without waiting for an answer, and then waits for the game to start again.
 record() {
-  local report
-  session monitor "${LOGS}/session.tsv"
-  if ! test -f "${LOGS}/session.tsv" || test "$(wc -l <"${LOGS}/session.tsv")" -lt 2; then
-    echo 'The game did not run, so there is no report.'
-    return
-  fi
-  report="${LOGS}/trackmania-diagnostics-$(date +%Y-%m-%d-%H%M).txt"
-  write_report >"$report"
-  echo "The report is ${report}"
-  show_report "$report"
+  local ended report
+  while :; do
+    ended="$(session monitor "${LOGS}/session.tsv")"
+    if test -f "${LOGS}/session.tsv" && test "$(wc -l <"${LOGS}/session.tsv")" -ge 2; then
+      report="${LOGS}/trackmania-diagnostics-$(date +%Y-%m-%d-%H%M%S).txt"
+      write_report >"$report"
+      echo "The report is ${report}"
+      show_report "$report" &
+    fi
+    test "$ended" = closed || break
+  done
+  echo 'Connect has closed, so the recording has ended.'
 }
 
 # Openplanet's installer only installs next to Trackmania.exe, so it needs the game's folder.
@@ -420,7 +422,7 @@ usage() {
 usage: $(basename "$0") <command>
 
   start            Start Ubisoft Connect in the background, as the app does
-  start --record   Start it the same way, and record how the game runs. When the game
+  start --record   Start it the same way, and record how the game runs. Each time the game
                    closes, write a report and show it, as Trackmania 2020 Diagnostics does
   connect          Start Connect and wait until it closes
   diag             Start Connect with a recording, and wait until it closes

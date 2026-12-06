@@ -52,7 +52,7 @@ make install
 | Command | Action |
 | --- | --- |
 | `bin/tm2020 start` | Start Connect in the background and return, which is what the app does |
-| `bin/tm2020 start --record` | The same, and record how the game runs; when the game closes, write a report and show it. Trackmania 2020 Diagnostics runs this through the main app |
+| `bin/tm2020 start --record` | The same, and record how the game runs; each time the game closes, write a report on that run and show it. Trackmania 2020 Diagnostics runs this through the main app |
 | `bin/tm2020 connect` | Start Connect, install it on first use, and wait until it closes |
 | `bin/tm2020 stop` | Stop everything in this prefix, including the game |
 | `bin/tm2020 openplanet <installer>` | Install Openplanet into the game's folder, while the game is closed |

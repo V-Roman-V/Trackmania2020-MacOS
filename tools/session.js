@@ -1,15 +1,20 @@
 // Records how a play session goes, and writes a report about it that is safe to share.
 //
-//   osascript -l JavaScript session.js monitor <session.tsv>
+//   osascript -l JavaScript session.js monitor <session.tsv>       prints closed or quit
 //   osascript -l JavaScript session.js report <logs folder> <version> <runtime folder> <game folder> <settings file>
 //
-// monitor samples CPU and GPU use, the thermal state and the power source every 2 seconds, until
-// the game has been closed for 20 seconds or no Windows program runs. Each sample takes a few ps
-// calls, one ioreg call and one pmset call: about a percent of one core, and none of it on the
-// game's threads. TM2020_SAMPLE_SECONDS changes the interval, which the tests make short. The frame
-// times come from Wine itself, written to frametimes.tsv in the same folder (patches/wine/0009).
+// monitor records one run of the game. It waits for the game, then samples CPU and GPU use, the
+// thermal state and the power source every 2 seconds. It prints closed once the game has closed
+// while Connect still runs, which can start it again, and quit once no Windows program runs. The
+// game is started by a step that runs as Trackmania.exe too, draws nothing and then starts the game
+// itself, so a game that closes without having drawn a frame doesn't end the run. Each
+// sample takes a few ps calls, one ioreg call and one pmset call: about a percent of one core, and
+// none of it on the game's threads. TM2020_SAMPLE_SECONDS changes the interval, which the tests
+// make short. The frame times come from Wine itself, written to frametimes.tsv in the same folder
+// (patches/wine/0009). Every run of the game adds to that file.
 //
-// report reads those two files, and adds facts about the Mac, the runtime and the game's display
+// report reads those two files, keeping the frames of the game processes that session.tsv names,
+// and adds facts about the Mac, the runtime and the game's display
 // settings. People attach it to GitHub issues, so each fact comes from a field known to hold
 // nothing personal: no names, accounts, serial numbers or file paths. It never reads connect.log,
 // which can hold account details.
@@ -22,8 +27,9 @@ app.includeStandardAdditions = true
 
 const GAME = 'Trackmania.exe'
 const INTERVAL = Number(env('TM2020_SAMPLE_SECONDS')) || 2
-// The game may be gone this many samples, as when it restarts itself, before the session is over.
-const EXIT_GRACE_SAMPLES = 10
+// Sessions recorded before session.tsv named the game's process keep the frames from this many
+// intervals around their samples. The game starts drawing within one, and stops within one.
+const RUN_MARGIN_INTERVALS = 5
 // The first samples are the game starting up, which is mostly loading.
 const STARTUP_SAMPLES = 15
 // A frame this long is a freeze you notice, and this long a loading screen.
@@ -34,7 +40,7 @@ const STALL_US = 500000
 const BURST_GAP = 2
 const BURST_MARGIN = 3
 const COLUMNS = ['time', 'game_cpu', 'wineserver_cpu', 'other_wine_cpu', 'threads', 'top_threads',
-  'gpu_device', 'gpu_renderer', 'gpu_tiler', 'memory_mb', 'thermal', 'low_power', 'power']
+  'gpu_device', 'gpu_renderer', 'gpu_tiler', 'memory_mb', 'thermal', 'low_power', 'power', 'game_pid']
 const THERMAL = ['nominal', 'fair', 'serious', 'critical']
 // The game's display settings that change the frame rate. Nothing else in its settings is read.
 const DISPLAY_SETTINGS = ['DisplayMode', 'ScreenSizeFS', 'ScreenSizeWin', 'MaxFps', 'DisplaySync',
@@ -71,14 +77,17 @@ function seconds(text) {
 }
 
 // Maps each pid to its kind, CPU seconds and megabytes, for the game, wineserver and the other Windows programs.
+// Windows programs show their Windows path as their command. wineserver is known by its name, since
+// a command that only mentions it, like a grep or an editor, is no part of Wine.
 function wineProcesses() {
   const found = {}
+  const servers = sh('/usr/bin/pgrep -x wineserver').split('\n').filter(Boolean)
   for (const line of sh('/bin/ps -axww -o pid=,time=,rss=,command=').split('\n')) {
     const match = line.match(/^\s*(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/)
     if (!match) continue
     const command = match[4]
     let kind
-    if (command.includes('wineserver')) kind = 'wineserver'
+    if (servers.includes(match[1])) kind = 'wineserver'
     else if (/^[A-Za-z]:[\\/]/.test(command)) kind = command.includes(GAME) ? 'game' : 'other'
     else continue
     found[match[1]] = {kind, cpu: seconds(match[2]), megabytes: Math.floor(Number(match[3]) / 1024)}
@@ -104,6 +113,14 @@ function gpuUse() {
   })
 }
 
+// Whether any of these processes has drawn a frame. Wine writes a process's last frames when it exits,
+// so once the process has gone, this is final.
+function drewFrames(frames, pids) {
+  if (!pids.length) return false
+  const file = `'${frames.replace(/'/g, "'\\''")}'`
+  return sh(`/usr/bin/grep -q -m 1 -E '^(${pids.join('|')})\t' ${file} && echo drew`).trim() === 'drew'
+}
+
 function powerSource() {
   const match = sh('/usr/bin/pmset -g ps').match(/drawing from '(\w+)/)
   return match ? match[1].toLowerCase() : ''
@@ -115,8 +132,10 @@ function monitor(path) {
   const out = $.NSFileHandle.fileHandleForWritingAtPath(path)
   out.seekToEndOfFile
   const info = $.NSProcessInfo.processInfo
-  let seenGame = false
-  let missing = 0
+  const frames = path.replace(/[^/]*$/, 'frametimes.tsv')
+  const gamePids = []
+  let seen = false
+  let ended = 'quit'
   let previous = {}
   let previousTime = Date.now() / 1000
   for (;;) {
@@ -126,13 +145,17 @@ function monitor(path) {
     const pids = Object.keys(processes)
     const game = pids.filter(pid => processes[pid].kind === 'game')
     if (!pids.length) break
-    if (game.length) {
-      missing = 0
-      seenGame = true
-    } else if (seenGame && ++missing >= EXIT_GRACE_SAMPLES) {
-      break
+    if (!game.length && seen) {
+      if (drewFrames(frames, gamePids)) {
+        ended = 'closed'
+        break
+      }
+      // Only the step that starts the game has run. The game itself comes next, in the same run.
+      seen = false
     }
     if (game.length) {
+      seen = true
+      for (const pid of game) if (!gamePids.includes(pid)) gamePids.push(pid)
       const used = {game: 0, wineserver: 0, other: 0}
       for (const pid of pids) {
         const process = processes[pid]
@@ -144,24 +167,27 @@ function monitor(path) {
       const threads = threadUse(game[0])
       const row = [now.toFixed(1), ...['game', 'wineserver', 'other'].map(kind => (used[kind] / elapsed * 100).toFixed(1)),
         threads.length, threads.slice(0, 6).map(value => value.toFixed(0)).join(','), ...gpuUse(),
-        processes[game[0]].megabytes, Number(info.thermalState), info.isLowPowerModeEnabled ? 1 : 0, powerSource()]
+        processes[game[0]].megabytes, Number(info.thermalState), info.isLowPowerModeEnabled ? 1 : 0, powerSource(), game[0]]
       out.writeData($(row.join('\t') + '\n').dataUsingEncoding($.NSUTF8StringEncoding))
     }
     previous = processes
     previousTime = now
   }
   out.closeFile
+  return ended
 }
 
-// The frame times of the program that presented the most frames, as parallel arrays.
-function frameTimes(path) {
+// The frame times between the given seconds of the program that presented the most frames then,
+// among the given ones if there are any, as parallel arrays.
+function frameTimes(path, from, to, pids = []) {
   const byPid = {}
   for (const line of readText(path).split('\n')) {
     const fields = line.split('\t')
     if (fields.length !== 4) continue
     const wall = Number(fields[1])
     const frame = Number(fields[2])
-    if (!(frame > 0) || !isFinite(wall)) continue
+    if (!(frame > 0) || !isFinite(wall) || wall < from || wall > to) continue
+    if (pids.length && !pids.includes(fields[0])) continue
     const program = byPid[fields[0]] || (byPid[fields[0]] = {wall: [], frame: [], present: []})
     program.wall.push(wall)
     program.frame.push(frame)
@@ -415,8 +441,12 @@ function usageFacts(rows) {
 }
 
 function report(logs, version, runtime, gameFolder, settingsFile) {
-  const times = frameTimes(`${logs}/frametimes.tsv`)
   const rows = sessionRows(`${logs}/session.tsv`)
+  const pids = [...new Set(rows.map(row => row.game_pid).filter(Boolean))]
+  const margin = RUN_MARGIN_INTERVALS * INTERVAL
+  const times = pids.length ? frameTimes(`${logs}/frametimes.tsv`, -Infinity, Infinity, pids) : rows.length ?
+    frameTimes(`${logs}/frametimes.tsv`, Number(rows[0].time) - margin, Number(rows[rows.length - 1].time) + margin) :
+    frameTimes(`${logs}/frametimes.tsv`, -Infinity, Infinity)
   const lines = ['Trackmania 2020 on Mac: diagnostics report']
   if (times.wall.length) {
     lines.push(`Recorded ${localTime(times.wall[0])}, with the game running for ` +

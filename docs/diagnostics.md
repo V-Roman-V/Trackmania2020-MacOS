@@ -7,10 +7,12 @@ Trackmania 2020 Diagnostics records how the game runs on your Mac and writes a s
 1. Quit Trackmania and Ubisoft Connect.
 2. Open **Trackmania 2020 Diagnostics** from your Applications folder. Connect opens as usual.
 3. Play for 5 to 10 minutes. Online, offline, any map.
-4. Quit the game. Within half a minute a window says the report is ready.
-5. Choose **Show in Finder**, and attach the file to a [new "How it runs on my Mac" issue](https://github.com/V-Roman-V/Trackmania2020-MacOS/issues/new?template=how-it-runs.yml). Drag the file into the issue's text box.
+4. Quit the game. A few seconds later a window says the report is ready.
+5. Choose **Share on GitHub**. A [new "How it runs on my Mac" issue](https://github.com/V-Roman-V/Trackmania2020-MacOS/issues/new?template=how-it-runs.yml) opens in your browser, and Finder shows the report. Drag the file into the issue's text box.
 
-The report is a plain text file named like `trackmania-diagnostics-2026-12-07-0123.txt`, in `~/Games/TM2020/logs`. You can open it and read it before you share it.
+**Show in Finder** only shows the file, and **Close** leaves it in the logs folder for later. If you start the game again from Connect, that run is recorded too, with a report of its own. The recording ends when you quit Connect.
+
+The report is a plain text file named like `trackmania-diagnostics-2026-12-07-012345.txt`, in `~/Games/TM2020/logs`. You can open it and read it before you share it.
 
 ## What the report holds
 
@@ -38,9 +40,11 @@ A recording leaves these files in `~/Games/TM2020/logs`:
 
 | File | What it holds |
 | --- | --- |
-| `frametimes.tsv` | One line per frame from Wine's Vulkan present (patch 0009): process id, wall time in seconds, time since the last frame and time spent in the present call, in microseconds |
-| `session.tsv` | One line every 2 seconds while the game runs: CPU use of the game, wineserver and other Windows programs in % of one core, the game's thread count and busiest threads, GPU use, memory, thermal state (0 nominal to 3 critical), Low Power Mode and power source |
+| `frametimes.tsv` | One line per frame from Wine's Vulkan present (patch 0009): process id, wall time in seconds, time since the last frame and time spent in the present call, in microseconds. Every run of the game while Connect is open adds to it |
+| `session.tsv` | One line every 2 seconds during the last run of the game: CPU use of the game, wineserver and other Windows programs in % of one core, the game's thread count and busiest threads, GPU use, memory, thermal state (0 nominal to 3 critical), Low Power Mode, power source and the game's process id |
 | `diagnostics.log` | What the recorder did |
-| `trackmania-diagnostics-*.txt` | The reports |
+| `trackmania-diagnostics-*.txt` | The reports, one for each run of the game. Each keeps the frames of the game processes its run names |
+
+Connect starts the game through a short step that also runs as `Trackmania.exe` but draws nothing. A `Trackmania.exe` that closes without having drawn a frame doesn't end the run, so the step and the game it starts are one run. A game that has drawn frames ends the run as soon as it closes.
 
 The report counts freezes over 50 ms that come in bursts, three or more within 2 seconds or one over 500 ms, as a loading screen or map change, together with 3 seconds around them. "Outside loading screens" is everything else. A 1% low is the frame rate of the frame at the 99th percentile of frame times. [tools/session.js](../tools/session.js) does the recording and the report.

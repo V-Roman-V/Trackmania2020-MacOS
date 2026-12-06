@@ -140,7 +140,7 @@ if grep -qF 'wineboot' "${WORK}/wine.log"; then fail 'a finished prefix was set 
 grep -qF 'UbisoftConnectInstaller.exe /S' "${WORK}/wine.log" || fail "Connect's installer did not run"
 
 # A recording starts Connect with the frame time log, and a recorder that ends without a report
-# when the game never ran. Here the recorder's JavaScript only writes down that it was asked.
+# when Connect closes before the game ever ran. Here the recorder's JavaScript only writes down that it was asked.
 readonly LOGS="${TM2020_ROOT}/logs"
 mkdir -p "${WORK}/stubs"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/osascript.log"\n' "$WORK" >"${WORK}/stubs/osascript"
@@ -148,29 +148,106 @@ chmod +x "${WORK}/stubs/osascript"
 expect_exit 2 "$TM2020" start --loud
 PATH="${WORK}/stubs:${PATH}" expect_exit 0 "$TM2020" start --record
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  grep -qF 'did not run' "${LOGS}/diagnostics.log" 2>/dev/null && grep -qF 'UbisoftConnect.exe' "${WORK}/recorded.log" 2>/dev/null &&
+  grep -qF 'recording has ended' "${LOGS}/diagnostics.log" 2>/dev/null && grep -qF 'UbisoftConnect.exe' "${WORK}/recorded.log" 2>/dev/null &&
     break
   sleep 0.2
 done
 grep -qF 'session.js monitor' "${WORK}/osascript.log" || fail 'the recorder did not start'
-grep -qF 'did not run' "${LOGS}/diagnostics.log" || fail "the recorder did not end: $(cat "${LOGS}/diagnostics.log")"
+grep -qF 'recording has ended' "${LOGS}/diagnostics.log" || fail "the recorder did not end: $(cat "${LOGS}/diagnostics.log")"
+if grep -qF 'The report is' "${LOGS}/diagnostics.log"; then fail 'a report was written without the game'; fi
 grep -qF "${LOGS}/frametimes.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
   fail 'Connect was started without the frame time log'
 test -f "${LOGS}/frametimes.tsv" || fail 'the frame time log was not made'
 
-# The recorder samples while the game runs, and stops once it has gone. A sleep that calls itself
-# Trackmania.exe stands in for the game, unless the real one is running.
-if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
-  (exec -a 'C:\Games\Trackmania\Trackmania.exe' /bin/sleep 2) &
+# The recorder samples while the game runs, and the run is over once a game that has drawn frames
+# has gone. A shell that calls itself Trackmania.exe stands in for the game, unless the real one is
+# running. Given a frame log, it draws a frame into it under its own process id, as Wine does for
+# the game. Without one it draws nothing, like the step that starts the game.
+milliseconds() {
+  osascript -l JavaScript -e 'Date.now()'
+}
+
+fake_game() {
+  # shellcheck disable=SC2016 # The stand-in's own shell expands these.
+  (exec -a 'C:\Games\Trackmania\Trackmania.exe' /bin/sh -c \
+    'test -z "$2" || printf "%s\t%s.000\t7000\t20\n" "$$" "$(date +%s)" >>"$2"; sleep "$1"; :' sh "$1" "${2:-}")
+}
+
+monitor() {
   TM2020_SAMPLE_SECONDS=0.2 osascript -l JavaScript "${PROJECT}/tools/session.js" monitor "${WORK}/session.tsv"
+}
+
+# Runs a game that draws for 2 seconds, and prints how the run ended and how long after the game it did.
+record_game() {
+  local started ended
+  started="$(milliseconds)"
+  fake_game 2 "${WORK}/frametimes.tsv" &
+  ended="$(monitor)"
+  echo "${ended} $(($(milliseconds) - started - 2000))"
+}
+
+if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
+  # Connect stays open after the game, as it does in play, and can start it again.
+  (exec -a 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe' /bin/sleep 60) &
+  connect=$!
+  read -r ended after < <(record_game)
+  test "$ended" = closed || fail "a run with Connect still open ended with '${ended}'"
+  test "$after" -lt 1500 || fail "the run went on ${after} ms after the game had closed"
   test "$(wc -l <"${WORK}/session.tsv")" -ge 4 || fail "the game was not sampled: $(cat "${WORK}/session.tsv")"
-  awk -F '\t' 'NR > 1 && ($2 == "" || $11 == "" || $13 == "") {exit 1}' "${WORK}/session.tsv" ||
+  awk -F '\t' 'NR > 1 && ($2 == "" || $11 == "" || $13 == "" || $14 == "") {exit 1}' "${WORK}/session.tsv" ||
     fail "a sample is missing a column: $(cat "${WORK}/session.tsv")"
+
+  # The step that starts the game closes without having drawn anything, and the game it starts
+  # belongs to the same run.
+  started="$(milliseconds)"
+  { fake_game 1 && sleep 0.6 && fake_game 1.5 "${WORK}/frametimes.tsv"; } &
+  ended="$(monitor)"
+  took=$(($(milliseconds) - started))
+  test "$ended" = closed || fail "the run that started the game ended with '${ended}'"
+  test "$took" -ge 3000 || fail "the run ended after ${took} ms, with the step that starts the game"
+  test "$(cut -f 14 "${WORK}/session.tsv" | sed 1d | sort -u | wc -l)" -eq 2 ||
+    fail "the run doesn't name both processes: $(cat "${WORK}/session.tsv")"
+  { kill "$connect" && wait "$connect"; } 2>/dev/null || true
+
+  # With no Windows program left, Connect has closed and the recording is over. Wine of your own,
+  # such as Connect's helper from a game you played, keeps it open, so then this is skipped.
+  if ! pgrep -x wineserver >/dev/null && ! pgrep -f '^[A-Za-z]:[\/]' >/dev/null; then
+    read -r ended after < <(record_game)
+    test "$ended" = quit || fail "a run after which nothing was left ended with '${ended}'"
+
+    # Each run of the game gets a report and a window of its own, and the recording ends with
+    # Connect. Starting the game and then the game itself is one run. The JavaScript runs for real
+    # here, and the windows are written down.
+    # shellcheck disable=SC2016 # The stand-in expands these when it runs.
+    printf '#!/bin/sh\ntest "$1" = -l && exec /usr/bin/osascript "$@"\necho shown >>"%s/windows.log"\n' "$WORK" \
+      >"${WORK}/stubs/osascript"
+    : >"${LOGS}/diagnostics.log"
+    : >"${WORK}/windows.log"
+    (exec -a 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe' /bin/sleep 30) &
+    connect=$!
+    PATH="${WORK}/stubs:${PATH}" TM2020_SAMPLE_SECONDS=0.2 expect_exit 0 "$TM2020" start --record
+    sleep 1.5
+    fake_game 1 && sleep 0.6 && fake_game 1.5 "${LOGS}/frametimes.tsv"
+    sleep 1.5
+    fake_game 1.5 "${LOGS}/frametimes.tsv"
+    sleep 0.5
+    { kill "$connect" && wait "$connect"; } 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      grep -qF 'recording has ended' "${LOGS}/diagnostics.log" && test "$(wc -l <"${WORK}/windows.log")" -ge 2 && break
+      sleep 0.4
+    done
+    test "$(grep -c 'The report is' "${LOGS}/diagnostics.log")" = 2 ||
+      fail "two runs of the game did not give two reports: $(cat "${LOGS}/diagnostics.log")"
+    test "$(wc -l <"${WORK}/windows.log")" -ge 2 || fail 'a report was not shown'
+    grep -qF 'recording has ended' "${LOGS}/diagnostics.log" || fail 'the recording did not end with Connect'
+  fi
 fi
 
 # The report comes from a recording. Three minutes of the game at 7 ms a frame, with a loading
-# screen at the start and two freezes in play, and a few frames from another program.
+# screen at the start and two freezes in play, and a few frames from another program. An earlier
+# run of the game, with more frames than this one, isn't part of this run's report.
 awk 'BEGIN {
+  for (i = 0; i < 40000; i++) printf "1111\t%.3f\t16667\t20\n", 1799990000 + i * 0.016667, 16667
   t = 1800000000
   for (i = 0; i < 25700; i++) {
     dt = i < 10 ? 200000 : i == 10 ? 800000 : i == 8600 ? 80000 : i == 17200 ? 120000 : 7000
@@ -180,8 +257,8 @@ awk 'BEGIN {
   for (i = 0; i < 50; i++) printf "77\t%.3f\t16000\t10\n", 1800000000 + i, 16000
 }' >"${LOGS}/frametimes.tsv"
 awk 'BEGIN {
-  print "time\tgame_cpu\twineserver_cpu\tother_wine_cpu\tthreads\ttop_threads\tgpu_device\tgpu_renderer\tgpu_tiler\tmemory_mb\tthermal\tlow_power\tpower"
-  for (i = 0; i < 90; i++) printf "%d\t230.0\t8.0\t1.0\t60\t95,30,20\t70\t68\t50\t900\t%d\t0\tac\n", 1800000000 + i * 2, (i >= 60)
+  print "time\tgame_cpu\twineserver_cpu\tother_wine_cpu\tthreads\ttop_threads\tgpu_device\tgpu_renderer\tgpu_tiler\tmemory_mb\tthermal\tlow_power\tpower\tgame_pid"
+  for (i = 0; i < 90; i++) printf "%d\t230.0\t8.0\t1.0\t60\t95,30,20\t70\t68\t50\t900\t%d\t0\tac\t4242\n", 1800000000 + i * 2, (i >= 60)
 }' >"${LOGS}/session.tsv"
 printf 'Trackmania2020-MacOS runtime 9.9.9\nCommit 0123456789abcdef with local changes\n' >"${TM2020_RUNTIME}/build-info.txt"
 # The game's folder is the one Connect recorded above. Its settings hold more than the report may show.
