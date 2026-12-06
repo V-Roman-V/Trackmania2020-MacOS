@@ -1,0 +1,79 @@
+Subject: win32u: Signal the process idle event only once.
+
+For GUI processes, wineserver creates a manual-reset process idle_event for
+WaitForInputIdle and never resets it. Yet win32u's wait_message() and
+peek_message() call NtSetEvent( idle_event, NULL ) on every message wait,
+sending a synchronous wineserver request each time.
+
+In Trackmania 2020 (a GUI process), MainThread calls MsgWaitForMultipleObjectsEx
+about 27 times per frame. Even with patch 0006 skipping the queue wait, that
+redundant NtSetEvent still spent 11-15% of MainThread's wall-clock time waiting
+on wineserver.
+
+Signal the manual-reset idle_event once per process, then close and clear each
+thread's handle so subsequent waits take zero server calls.
+
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2955,13 +2955,24 @@
+  * available; -1 on error.
+  * All pending sent messages are processed before returning.
+  */
++/* The process idle event is manual-reset and never reset, so signaling it once is enough. */
++static void signal_idle_event( struct user_thread_info *thread_info )
++{
++    static LONG signaled;
++    HANDLE event = thread_info->idle_event;
++
++    if (!event) return;
++    if (!InterlockedExchange( &signaled, 1 )) NtSetEvent( event, NULL );
++    thread_info->idle_event = 0;
++    NtClose( event );
++}
++
+ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
+ {
+     LRESULT result;
+     HWND hwnd = filter->hwnd;
+     UINT first = filter->first, last = filter->last, flags = filter->flags;
+     struct user_thread_info *thread_info = get_user_thread_info();
+-    HANDLE idle_event = thread_info->idle_event;
+     struct received_message_info info;
+     unsigned int hw_id = 0;  /* id of previous hardware message */
+     unsigned char buffer_init[1024];
+@@ -3030,7 +3041,7 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
+             if (buffer != buffer_init) free( buffer );
+             if (res == STATUS_PENDING)
+             {
+-                if (hwnd == (HWND)-1 && idle_event) NtSetEvent( idle_event, NULL );
++                if (hwnd == (HWND)-1 && thread_info->idle_event) signal_idle_event( thread_info );
+                 return 0;
+             }
+             if (res != STATUS_BUFFER_OVERFLOW)
+@@ -3232,7 +3243,7 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
+             }
+             if (info.msg.message == WM_TIMER || info.msg.message == WM_SYSTIMER)
+             {
+-                if (!(flags & PM_NOYIELD) && idle_event) NtSetEvent( idle_event, NULL );
++                if (!(flags & PM_NOYIELD) && thread_info->idle_event) signal_idle_event( thread_info );
+             }
+             *msg = info.msg;
+             msg->pt = point_phys_to_win_dpi( info.msg.hwnd, info.msg.pt );
+@@ -3430,7 +3441,7 @@ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DW
+     LARGE_INTEGER time, now, *abs;
+     void *ret_ptr;
+     ULONG ret_len;
+-    HANDLE event;
++    struct user_thread_info *thread_info = get_user_thread_info();
+     DWORD ret;
+ 
+     if ((abs = get_nt_timeout( &time, timeout )))
+@@ -3447,7 +3458,7 @@ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DW
+     }
+ 
+     process_driver_events( QS_ALLINPUT, wake_mask, changed_mask );
+-    if (!(changed_mask & QS_SMRESULT) && (event = get_user_thread_info()->idle_event)) NtSetEvent( event, NULL );
++    if (!(changed_mask & QS_SMRESULT) && thread_info->idle_event) signal_idle_event( thread_info );
+ 
+     if (ask_server < 0) ask_server = getenv( "WINE_MSGWAIT_ASK_SERVER" ) != NULL;
+ 
