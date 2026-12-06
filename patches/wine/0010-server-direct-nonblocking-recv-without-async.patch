@@ -1,0 +1,112 @@
+Subject: server,ntdll: Complete non-blocking ws2_32 recv without creating an async.
+
+For every non-blocking recv() / recvfrom() / WSARecv(..., NULL, NULL) call,
+Wine's sock_recv() makes two synchronous wineserver round-trips even when the
+socket has no data (WSAEWOULDBLOCK) or completes immediately:
+
+  1. recv_socket: allocates an async + iosb + wait handle and returns
+     STATUS_ALERTED.
+  2. set_async_direct_result: tears down the async after try_recv() finishes.
+
+Because a non-overlapped recv on a non-blocking socket can never return
+STATUS_PENDING, wineserver does not need to allocate an async object or wait
+handle when called from IOCTL_AFD_WINE_RECVMSG with no APC/IOCP context.
+Passing force_async=2 signals this safe direct path: wineserver still checks
+rd_shutdown, reset, and read_q, clears pending/reported read events, and calls
+sock_reselect(), then returns STATUS_ALERTED with wait=0 so the client runs
+try_recv() and skips the second wineserver round-trip.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6008,12 +6008,11 @@ void set_async_direct_result( HANDLE *async_handle, unsigned int options, IO_STA
+ {
+     unsigned int ret;
+ 
+-    /* if we got STATUS_ALERTED, we must have a valid async handle */
+-    assert( *async_handle );
+-
+     if (!NT_ERROR(status) && status != STATUS_PENDING)
+         set_sync_iosb( io, status, information, options );
+ 
++    if (!*async_handle) return;
++
+     SERVER_START_REQ( set_async_direct_result )
+     {
+         req->handle       = wine_server_obj_handle( *async_handle );
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -948,7 +948,7 @@ static NTSTATUS sock_recv( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, voi
+         ULONG_PTR information;
+ 
+         status = try_recv( fd, async, &information );
+-        if (status == STATUS_DEVICE_NOT_READY && (force_async || !nonblocking))
++        if (status == STATUS_DEVICE_NOT_READY && (force_async == 1 || !nonblocking))
+             status = STATUS_PENDING;
+         set_async_direct_result( &wait_handle, options, io, status, information, FALSE );
+     }
+@@ -1775,10 +1775,12 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
+                 unix_flags |= MSG_PEEK;
+             if (*ws_flags & WS_MSG_WAITALL)
+                 FIXME( "MSG_WAITALL is not supported\n" );
++            /* Non-overlapped ws2_32 recv only uses event on STATUS_PENDING, so a non-blocking
++             * socket can complete directly without creating a server async (force_async == 2). */
+             status = sock_ioctl_recv( handle, event, apc, apc_user, io, fd, u64_to_user_ptr(params->buffers_ptr),
+                                       params->count, u64_to_user_ptr(params->control_ptr),
+                                       u64_to_user_ptr(params->addr_ptr), u64_to_user_ptr(params->addr_len_ptr),
+-                                      ws_flags, unix_flags, params->force_async );
++                                      ws_flags, unix_flags, params->force_async ? 1 : ((!apc && !apc_user) ? 2 : 0) );
+             if (needs_close) close( fd );
+             return status;
+         }
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -3930,12 +3930,14 @@ DECL_HANDLER(recv_socket)
+     unsigned int status = STATUS_PENDING;
+     timeout_t timeout = 0;
+     struct async *async;
+     struct fd *fd;
++    int force_async = (req->force_async == 1);
++    int direct_ok = (req->force_async == 2);
+ 
+     if (!sock) return;
+     fd = sock->fd;
+ 
+-    if (!req->force_async && !sock->nonblocking && is_fd_overlapped( fd ))
++    if (!force_async && !sock->nonblocking && is_fd_overlapped( fd ))
+         timeout = (timeout_t)sock->rcvtimeo * -10000;
+ 
+     if (sock->rd_shutdown)
+@@ -3947,7 +3949,7 @@ DECL_HANDLER(recv_socket)
+          * asyncs will not consume all available data; if there's no data
+          * available, the current request won't be immediately satiable.
+          */
+-        if ((!req->force_async && sock->nonblocking) ||
++        if ((!force_async && sock->nonblocking) ||
+             check_fd_events( sock->fd, req->oob && !is_oobinline( sock ) ? POLLPRI : POLLIN ))
+         {
+             /* Give the client opportunity to complete synchronously.
+@@ -3964,12 +3966,23 @@ DECL_HANDLER(recv_socket)
+         }
+     }
+ 
+-    if (status == STATUS_PENDING && !req->force_async && sock->nonblocking)
++    if (status == STATUS_PENDING && !force_async && sock->nonblocking)
+         status = STATUS_DEVICE_NOT_READY;
+ 
+     sock->pending_events &= ~(req->oob ? AFD_POLL_OOB : AFD_POLL_READ);
+     sock->reported_events &= ~(req->oob ? AFD_POLL_OOB : AFD_POLL_READ);
+ 
++    if (status == STATUS_ALERTED && direct_ok && sock->nonblocking)
++    {
++        sock_reselect( sock );
++        set_error( STATUS_ALERTED );
++        reply->wait = 0;
++        reply->options = get_fd_options( fd );
++        reply->nonblocking = 1;
++        release_object( sock );
++        return;
++    }
++
+     if ((async = create_request_async( fd, get_fd_comp_flags( fd ), &req->async, 0 )))
+     {
+         set_error( status );

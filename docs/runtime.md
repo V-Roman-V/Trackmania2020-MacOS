@@ -1,6 +1,6 @@
 # Runtime
 
-The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW64, and draws through MoltenVK 1.4.2. Wine gets five general macOS patches from [TrackMania-MacOS](https://github.com/vakesz/TrackMania-MacOS) and nine of this project's own. DXVK is built for 32-bit and 64-bit programs. [Building](building.md) explains how the pieces are put together.
+The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW64, and draws through MoltenVK 1.4.2. Wine gets five general macOS patches from [TrackMania-MacOS](https://github.com/vakesz/TrackMania-MacOS) and ten of this project's own. DXVK is built for 32-bit and 64-bit programs. [Building](building.md) explains how the pieces are put together.
 
 ## Patches
 
@@ -24,6 +24,7 @@ The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW
 | Wine 0007 | Signal the manual-reset process `idle_event` only once instead of calling `NtSetEvent` on every message wait | `tests/probes/idlecheck.c` (GUI subsystem): `WaitForInputIdle` still succeeds and one poll drops from 8.6 µs to 536 ns |
 | Wine 0008 | Skip redundant process and thread priority updates in `wineserver`, avoiding ~540 Mach kernel RPCs per no-op `SetPriorityClass` | `tests/probes/priocheck.c` (64 threads): priority changes still match and no-op `SetPriorityClass` drops from 185.6 µs to 7.6 µs; in play `wineserver` CPU dropped from 18.5% to 7% |
 | Wine 0009 | Buffer per-frame Vulkan present times (`dt_us`, `present_us`) to `TM2020_FRAMETIME_LOG` when set, for `bin/tm2020 diag` and `report` | `bin/tm2020 diag` writes `frametimes.tsv` with negligible overhead (~0.2 µs/frame on the present thread) and zero overhead when unset |
+| Wine 0010 | Complete non-overlapped `ws2_32` non-blocking `recv()` / `recvfrom()` without allocating a server async or making a second `set_async_direct_result` round-trip | `tests/probes/sockcheck.c`: all 13 UDP/TCP/overlapped/`WSAEventSelect` checks pass, and non-blocking empty `recvfrom()` drops from 17.8 µs to 7.2 µs |
 
 Sign-in started to pass after D9VK 0001 and a fresh browser profile for Connect were tried together, so it isn't known which of the two mattered. If sign-in breaks after a Connect update, look at both first.
 
