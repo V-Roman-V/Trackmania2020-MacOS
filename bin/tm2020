@@ -191,15 +191,31 @@ session() {
   osascript -l JavaScript "${PROJECT}/tools/session.js" "$@"
 }
 
-# Connect's helper and wineserver stay for a while after Connect has gone, so look for Connect and
-# the game themselves, in this prefix.
+# Connect's helper and wineserver stay for up to two minutes after Connect has gone, so look for
+# Connect and the game themselves, in this prefix.
 connect_is_running() {
   wine_is_running && pgrep -U "$(id -u)" -f -i 'UbisoftConnect\.exe|upc\.exe|Trackmania\.exe' >/dev/null
 }
 
+# Stops everything in this prefix. The wineserver of each runtime is asked, because the one that
+# is running can be an older runtime's, and the others don't understand it.
+stop_wine() {
+  local server
+  for server in "${TM2020_SUPPORT}"/runtime/*/bin/wineserver "${TM2020_RUNTIME}/bin/wineserver"; do
+    if test -x "$server"; then "$server" -k 2>/dev/null || true; fi
+  done
+}
+
+# For what needs Connect and the game closed. What is left once they have gone is only the helper,
+# which needn't be waited for.
+require_closed() {
+  ! connect_is_running || fail "Quit Trackmania and Ubisoft Connect first, then ${1}."
+  if wine_is_running; then stop_wine; fi
+}
+
 # Connect passes its environment on to the game, so a recording has to start Connect itself.
 prepare_recording() {
-  ! connect_is_running || fail 'Quit Trackmania and Ubisoft Connect first, then start the recording again.'
+  require_closed 'start the recording again'
   mkdir -p "$LOGS"
   export WINEDEBUG="fixme-all,+timestamp,+pid${TM2020_TRACE:+,${TM2020_TRACE}}"
   export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv"
@@ -246,7 +262,7 @@ install_openplanet() {
   local dir
   dir="$(game_dir)"
   test -n "$dir" || fail 'Install Trackmania in Ubisoft Connect first.'
-  ! wine_is_running || fail 'Quit Trackmania and Ubisoft Connect first, then run this again.'
+  require_closed 'run this again'
   mkdir -p "$LOGS"
   dir="${dir%/}"
   echo "Installing Openplanet into ${dir}"
@@ -381,7 +397,7 @@ SH
 }
 
 uninstall() {
-  local answer server apps=()
+  local answer apps=()
   if test "$(bundle_id "$TM2020_APP")" = "$APP_ID"; then apps+=("$TM2020_APP"); fi
   if test "$(bundle_id "$TM2020_DIAGNOSTICS_APP")" = "$DIAGNOSTICS_ID"; then apps+=("$TM2020_DIAGNOSTICS_APP"); fi
   echo 'This removes Ubisoft Connect, Trackmania and everything else this project installed:'
@@ -390,9 +406,7 @@ uninstall() {
   echo 'Your game settings, maps and replays in ~/Documents/Trackmania stay.'
   read -r -p 'Type yes to remove all of this: ' answer || true
   test "$answer" = yes || fail 'Nothing was removed.'
-  for server in "${TM2020_SUPPORT}"/runtime/*/bin/wineserver "${TM2020_RUNTIME}/bin/wineserver"; do
-    if test -x "$server"; then "$server" -k 2>/dev/null || true; fi
-  done
+  stop_wine
   if test "${#apps[@]}" -gt 0; then rm -rf "${apps[@]}"; fi
   # Removing a folder never follows the prefix's links to your own folders.
   rm -rf "${TM2020_ROOT}/prefix" "${TM2020_ROOT}/dxvk-cache" "${TM2020_ROOT}/logs" \
@@ -471,7 +485,7 @@ case "${1:-}" in
   prepare)
     require_runtime
     # A running Connect keeps its own runtime, and the game has the DXVK files open.
-    ! wine_is_running || fail 'Quit Trackmania and Ubisoft Connect first, then run this again.'
+    require_closed 'run this again'
     prepare_connect
     ;;
   install)
