@@ -353,11 +353,13 @@ case "${1:-}" in
     prepare_connect
     start_helper
     export WINEDEBUG="fixme-all,+timestamp,+pid,+fps${TM2020_TRACE:+,${TM2020_TRACE}}"
+    export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv"
+    : >"${LOGS}/frametimes.tsv"
     python3 -I "${PROJECT}/tools/session.py" monitor "${LOGS}/session.tsv" &
     exec "$WINE" "$CONNECT_EXE" >"${LOGS}/connect.log" 2>&1
     ;;
   report)
-    python3 -I "${PROJECT}/tools/session.py" report "${LOGS}/session.tsv" "${LOGS}/connect.log"
+    python3 -I "${PROJECT}/tools/session.py" report "${LOGS}/session.tsv" "${LOGS}/connect.log" "${LOGS}/frametimes.tsv"
     ;;
   prepare)
     require_runtime

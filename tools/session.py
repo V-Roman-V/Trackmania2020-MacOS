@@ -17,6 +17,9 @@ from pathlib import Path
 
 GAME = 'Trackmania.exe'
 INTERVAL = 2.0
+# Wait this long after Trackmania.exe disappears before exiting, so a short-lived
+# launcher/stub restart doesn't end the session early.
+EXIT_GRACE = 20.0
 # Below this the game is on a loading screen, which says nothing about play.
 LOADING_FPS = 15
 FPS_LINE = re.compile(r'^(\d+\.\d+):([0-9a-f]+):[0-9a-f]+:trace:fps:\S+ \S+ @ approx ([\d.]+)fps')
@@ -76,6 +79,7 @@ def gpu():
 
 def monitor(path):
     seen_game = False
+    missing_since = None
     previous, previous_time = {}, time.time()
     with open(path, 'w') as out:
         print('\t'.join(COLUMNS), file=out, flush=True)
@@ -84,8 +88,15 @@ def monitor(path):
             now = time.time()
             processes = wine_processes()
             game = [pid for pid, process in processes.items() if process[0] == 'game']
-            if not processes or (seen_game and not game):
+            if not processes:
                 return
+            if seen_game and not game:
+                if missing_since is None:
+                    missing_since = now
+                elif now - missing_since >= EXIT_GRACE:
+                    return
+            elif game:
+                missing_since = None
             seen_game = seen_game or bool(game)
             if game:
                 used = {'game': 0.0, 'wineserver': 0.0, 'other': 0.0}
@@ -119,13 +130,65 @@ def describe(values):
     return f'median {statistics.median(values):.0f}, low 10% {percentile(values, 0.1):.0f}, high {max(values):.0f}'
 
 
-def report(session, log):
+def frametime_samples(path):
+    """Returns (wall_s, dt_us, present_us) tuples for the process that presented the most frames."""
+    by_pid = {}
+    if not path or not path.exists():
+        return []
+    for line in open(path, errors='replace'):
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) != 4:
+            continue
+        try:
+            pid, wall, dt_us, present_us = parts[0], float(parts[1]), int(parts[2]), int(parts[3])
+        except ValueError:
+            continue
+        if dt_us > 0:
+            by_pid.setdefault(pid, []).append((wall, dt_us, present_us))
+    return max(by_pid.values(), key=len) if by_pid else []
+
+
+def report_frametimes(frames):
+    if not frames:
+        return
+    t0 = frames[0][0]
+    # Exclude multi-second loading screens (> 500 ms) from steady-state FPS stats, but report them as freezes.
+    playing = [f for f in frames if f[1] <= 500_000]
+    if not playing:
+        return
+    dts = [f[1] for f in playing]
+    presents = [f[2] for f in playing]
+    med_ms = statistics.median(dts) / 1000.0
+    p95_ms = percentile(dts, 0.95) / 1000.0
+    p99_ms = percentile(dts, 0.99) / 1000.0
+    p999_ms = percentile(dts, 0.999) / 1000.0
+    max_ms = max(dts) / 1000.0
+    print(f'Per-frame timing over {len(playing)} frames ({(frames[-1][0] - t0) / 60:.1f} min):')
+    print(f'  FPS (from frame times): median {1000.0 / med_ms:.1f}, 1% low {1000.0 / p99_ms:.1f}, 0.1% low {1000.0 / p999_ms:.1f}')
+    print(f'  Frame time (ms):        p50 {med_ms:.2f}, p95 {p95_ms:.2f}, p99 {p99_ms:.2f}, p99.9 {p999_ms:.2f}, max {max_ms:.1f}')
+    print(f'  vkQueuePresent (ms):    p50 {statistics.median(presents) / 1000.0:.2f}, p99 {percentile(presents, 0.99) / 1000.0:.2f}, max {max(presents) / 1000.0:.1f}')
+    over16 = sum(d > 16_667 for d in dts)
+    over33 = sum(d > 33_333 for d in dts)
+    over50 = sum(d > 50_000 for d in dts)
+    over100 = sum(d > 100_000 for d in dts)
+    loads = len(frames) - len(playing)
+    print(f'  Hitches: >16.7ms={over16}, >33.3ms={over33}, >50ms={over50}, >100ms={over100} (plus {loads} stalls >500ms)')
+    worst = sorted(playing, key=lambda f: f[1], reverse=True)[:5]
+    if worst and worst[0][1] > 16_667:
+        summary = ', '.join(f'+{w[0] - t0:.1f}s: {w[1] / 1000.0:.1f}ms (present {w[2] / 1000.0:.1f}ms)' for w in worst if w[1] > 16_667)
+        print(f'  Worst hitches: {summary}')
+
+
+def report(session, log, frametimes=None):
+    frames = frametime_samples(frametimes)
+    if frames:
+        report_frametimes(frames)
     fps = fps_samples(log)
     playing = [value for value in fps if value >= LOADING_FPS]
     if playing:
         print(f'Frame rate over {len(playing)} samples: {describe(playing)}')
         print(f'Below 100 FPS: {sum(value < 100 for value in playing) * 100 // len(playing)}% of samples')
-    else:
+    elif not frames:
         print('No frame rate lines. Was the game started with bin/tm2020 diag?')
 
     lines = [line.rstrip('\n').split('\t') for line in open(session)]
@@ -153,7 +216,8 @@ def report(session, log):
 if __name__ == '__main__':
     if sys.argv[1:2] == ['monitor'] and len(sys.argv) == 3:
         monitor(Path(sys.argv[2]))
-    elif sys.argv[1:2] == ['report'] and len(sys.argv) == 4:
-        report(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1:2] == ['report'] and len(sys.argv) in (4, 5):
+        ft = Path(sys.argv[4]) if len(sys.argv) == 5 else None
+        report(Path(sys.argv[2]), Path(sys.argv[3]), ft)
     else:
         sys.exit(__doc__)
