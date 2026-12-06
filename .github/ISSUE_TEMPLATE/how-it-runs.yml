@@ -13,7 +13,7 @@ body:
         3. Play for 5 to 10 minutes, then quit the game.
         4. A window says the report is ready. Choose **Share on GitHub**, and drag the file from Finder into the box below.
 
-        The report holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, and how smoothly the game ran. It holds nothing personal. You can open it and read it first.
+        The report holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, how smoothly the game ran, and how many known errors were logged. It holds nothing personal. You can open it and read it first.
   - type: textarea
     id: report
     attributes:

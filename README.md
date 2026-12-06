@@ -63,7 +63,7 @@ This has been tried on only a few Macs so far. If you play on another one, pleas
 2. Play for 5 to 10 minutes, then quit the game. A few seconds later a window says the report is ready.
 3. Choose **Share on GitHub**. A [new "How it runs on my Mac" issue](https://github.com/V-Roman-V/Trackmania2020-MacOS/issues/new?template=how-it-runs.yml) opens in your browser, and Finder shows the report. Drag it into the issue.
 
-The report is a text file you can read first. It holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, and how smoothly the game ran. It holds nothing personal: no name, account, serial number or file paths. Nothing is sent anywhere, and the report leaves your Mac only if you attach it yourself. [More about diagnostics](docs/diagnostics.md).
+The report is a text file you can read first. It holds your Mac's model, chip, memory, macOS version and displays, the game's graphics settings, how smoothly the game ran, and how many known errors were logged. It holds nothing personal: no name, account, serial number or file paths. Nothing is sent anywhere, and the report leaves your Mac only if you attach it yourself. [More about diagnostics](docs/diagnostics.md).
 
 ## Help
 

@@ -153,6 +153,8 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2
 done
 grep -qF 'session.js monitor' "${WORK}/osascript.log" || fail 'the recorder did not start'
+grep -qF "session.tsv ${TM2020_ROOT}/dxvk-cache/Trackmania.dxvk-cache" "${WORK}/osascript.log" ||
+  fail "the recorder was not given the shader cache: $(cat "${WORK}/osascript.log")"
 grep -qF 'recording has ended' "${LOGS}/diagnostics.log" || fail "the recorder did not end: $(cat "${LOGS}/diagnostics.log")"
 if grep -qF 'The report is' "${LOGS}/diagnostics.log"; then fail 'a report was written without the game'; fi
 grep -qF "${LOGS}/frametimes.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
@@ -174,7 +176,8 @@ fake_game() {
 }
 
 monitor() {
-  TM2020_SAMPLE_SECONDS=0.2 osascript -l JavaScript "${PROJECT}/tools/session.js" monitor "${WORK}/session.tsv"
+  TM2020_SAMPLE_SECONDS=0.2 osascript -l JavaScript "${PROJECT}/tools/session.js" monitor "${WORK}/session.tsv" \
+    "${WORK}/Trackmania.dxvk-cache"
 }
 
 # Runs a game that draws for 2 seconds, and prints how the run ended and how long after the game it did.
@@ -190,12 +193,17 @@ if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
   # Connect stays open after the game, as it does in play, and can start it again.
   (exec -a 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe' /bin/sleep 60) &
   connect=$!
+  # Each sample says where Connect's log stood, so that a report counts only the run's errors.
+  printf 'before\n' >"${WORK}/connect.log"
+  head -c 3000 /dev/zero >"${WORK}/Trackmania.dxvk-cache"
   read -r ended after < <(record_game)
   test "$ended" = closed || fail "a run with Connect still open ended with '${ended}'"
   test "$after" -lt 1500 || fail "the run went on ${after} ms after the game had closed"
   test "$(wc -l <"${WORK}/session.tsv")" -ge 4 || fail "the game was not sampled: $(cat "${WORK}/session.tsv")"
-  awk -F '\t' 'NR > 1 && ($2 == "" || $11 == "" || $13 == "" || $14 == "") {exit 1}' "${WORK}/session.tsv" ||
-    fail "a sample is missing a column: $(cat "${WORK}/session.tsv")"
+  awk -F '\t' 'NR > 1 && ($2 == "" || $11 == "" || $13 == "" || $14 == "" || $15 == "" || $16 == "" || $17 == "") {exit 1}
+    NR > 2 && $18 == "" {exit 1}' "${WORK}/session.tsv" || fail "a sample is missing a column: $(cat "${WORK}/session.tsv")"
+  awk -F '\t' -v now="$(date +%s)" 'NR > 1 && ($15 < now - 10 || $15 > now || $19 != 3 || $20 != 7) {exit 1}' \
+    "${WORK}/session.tsv" || fail "a sample has the wrong start, shader cache or log size: $(cat "${WORK}/session.tsv")"
 
   # The step that starts the game closes without having drawn anything, and the game it starts
   # belongs to the same run.
@@ -252,13 +260,31 @@ awk 'BEGIN {
   for (i = 0; i < 25700; i++) {
     dt = i < 10 ? 200000 : i == 10 ? 800000 : i == 8600 ? 80000 : i == 17200 ? 120000 : 7000
     t += dt / 1e6
-    printf "4242\t%.3f\t%d\t20\n", t, dt
+    printf "4242\t%.3f\t%d\t%d\n", t, dt, (i == 17200 ? 30000 : 20)
   }
   for (i = 0; i < 50; i++) printf "77\t%.3f\t16000\t10\n", 1800000000 + i, 16000
 }' >"${LOGS}/frametimes.tsv"
-awk 'BEGIN {
-  print "time\tgame_cpu\twineserver_cpu\tother_wine_cpu\tthreads\ttop_threads\tgpu_device\tgpu_renderer\tgpu_tiler\tmemory_mb\tthermal\tlow_power\tpower\tgame_pid"
-  for (i = 0; i < 90; i++) printf "%d\t230.0\t8.0\t1.0\t60\t95,30,20\t70\t68\t50\t900\t%d\t0\tac\t4242\n", 1800000000 + i * 2, (i >= 60)
+# Connect's log holds errors from before the run, which aren't counted, and from the run, which
+# are, though their words are not to be copied.
+{
+  echo 'wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001000 (thread 0124), starting debugger...'
+  printf '%s\n' "0010.123:0020:0024:err:module:import_dll Library secret.dll (which is needed by L\"C:\\users\\$(id -un)\\secret.exe\") not found"
+} >"${LOGS}/connect.log"
+offset="$(wc -c <"${LOGS}/connect.log" | tr -d ' ')"
+{
+  echo "[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3): secret ${HOME}"
+  echo 'err:   DxvkGraphicsPipeline: Failed to compile pipeline'
+  printf '%s\n' "0012.345:0020:0024:err:module:import_dll Library secret.dll (which is needed by L\"C:\\users\\$(id -un)\\secret.exe\") not found"
+  echo '0012.400:0020:0028:err:winediag:secret_function secret'
+  echo '0012.500:0020:0028:err:winediag:secret_function secret'
+  echo 'wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001000 (thread 0124), starting debugger...'
+  echo "fixme:secret:${HOME} err:secret:not at the start"
+} >>"${LOGS}/connect.log"
+# The game's start, memory and shader cache, with the memory pressure high in the last samples.
+awk -v offset="$offset" 'BEGIN {
+  print "time\tgame_cpu\twineserver_cpu\tother_wine_cpu\tthreads\ttop_threads\tgpu_device\tgpu_renderer\tgpu_tiler\tmemory_mb\tthermal\tlow_power\tpower\tgame_pid\tgame_started\tmemory_pressure\tswap_mb\tswapped_in_mb\tshader_cache_kb\tconnect_log_bytes"
+  for (i = 0; i < 90; i++) printf "%d\t230.0\t8.0\t1.0\t60\t95,30,20\t70\t68\t50\t900\t%d\t0\tac\t4242\t1799999994\t%d\t%d\t%d\t%d\t%d\n",
+    1800000000 + i * 2, (i >= 60), (i >= 81 ? 2 : 1), 2048 + i * 10, (i < 30 ? 2 : 0), (i < 45 ? i * 2 : 88), offset
 }' >"${LOGS}/session.tsv"
 printf 'Trackmania2020-MacOS runtime 9.9.9\nCommit 0123456789abcdef with local changes\n' >"${TM2020_RUNTIME}/build-info.txt"
 # The game's folder is the one Connect recorded above. Its settings hold more than the report may show.
@@ -275,9 +301,21 @@ expect_output 'Openplanet    installed'
 expect_output 'Game settings DisplayMode fullscreen, ScreenSizeFS 1800 1169, MaxFps 150, Shadows high'
 expect_output 'Outside loading screens  median 142.9 FPS, 1% low 142.9'
 expect_output 'Freezes over 50 ms       2 outside loading screens'
-expect_output 'Longest freezes          2:03 120 ms, 1:02 80 ms'
-expect_output 'Loading and map changes  1, at 0:00'
+expect_output 'Longest freezes          2:03 120 ms (30 in present), 1:02 80 ms'
+expect_output 'Start to first frame     6 s'
+expect_output 'Loading and map changes  1: 0:00 2.8 s'
 expect_output 'Heat          fair 33% of the time, otherwise nominal'
+expect_output 'Memory use    pressure warning 10% of the time, otherwise normal'
+expect_output 'Swap          2.0 GB in use at the start, 2.9 GB at most, 60 MB read back during the run'
+expect_output 'Shader cache  empty at the start, 88 KB at the end'
+expect_output '         58           60  nominal  adapter  loading'
+expect_output '          0           28  fair     adapter'
+expect_output 'Crashes                         1'
+expect_output "Shaders Metal couldn't compile  1"
+expect_output "Pipelines DXVK couldn't make    1"
+expect_output 'MoltenVK errors                 1'
+expect_output 'DXVK errors                     1'
+expect_output 'Wine errors                     3 (winediag 2, module 1)'
 expect_output 'game, all threads                    median 230'
 
 # Nothing that names the person or this Mac may get in, whatever the files around it hold.

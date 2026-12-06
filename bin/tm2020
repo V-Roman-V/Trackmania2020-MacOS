@@ -191,6 +191,12 @@ session() {
   osascript -l JavaScript "${PROJECT}/tools/session.js" "$@"
 }
 
+# DXVK's shader cache for the game, as a path on the Mac. DXVK is given it as a Windows path on Z:.
+shader_cache() {
+  local folder="${DXVK_STATE_CACHE_PATH#[Zz]:}"
+  printf '%s/Trackmania.dxvk-cache' "${folder//\\//}"
+}
+
 # Connect's helper and wineserver stay for up to two minutes after Connect has gone, so look for
 # Connect and the game themselves, in this prefix.
 connect_is_running() {
@@ -222,8 +228,8 @@ prepare_recording() {
   : >"$TM2020_FRAMETIME_LOG"
 }
 
-# The report reads only the recording, facts about the Mac, and the game's display settings.
-# See tools/session.js.
+# The report reads only the recording, facts about the Mac, the game's display settings, and how
+# many known errors Connect's log holds. See tools/session.js.
 write_report() {
   session report "$LOGS" "$VERSION" "$TM2020_RUNTIME" "$(game_folder)" \
     "${WINEPREFIX}/drive_c/users/$(id -un)/Documents/Trackmania/Config/Default.json"
@@ -247,7 +253,7 @@ To share it, choose Share on GitHub and drag the file into the new issue." 2>/de
 record() {
   local ended report
   while :; do
-    ended="$(session monitor "${LOGS}/session.tsv")"
+    ended="$(session monitor "${LOGS}/session.tsv" "$(shader_cache)")"
     if test -f "${LOGS}/session.tsv" && test "$(wc -l <"${LOGS}/session.tsv")" -ge 2; then
       report="${LOGS}/trackmania-diagnostics-$(date +%Y-%m-%d-%H%M%S).txt"
       write_report >"$report"
