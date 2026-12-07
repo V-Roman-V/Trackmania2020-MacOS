@@ -1,0 +1,31 @@
+Subject: winemac.drv: Read cursor position via CoreGraphics without blocking on the Cocoa main thread.
+
+macdrv_get_cursor_position() dispatched synchronously to the macOS main thread
+(OnMainThread) to read [NSEvent mouseLocation] and flip it back into Quartz
+coordinates. On an 8 GB Mac under memory pressure, waiting for the Cocoa main
+thread stalled Trackmania's main thread for up to 331 ms in a single frame.
+
+CGEventCreate(NULL) + CGEventGetLocation() is thread-safe and already returns
+Quartz screen coordinates (the exact coordinate space flippedMouseLocation:
+recovers from [NSEvent mouseLocation]), so read the cursor directly without
+dispatching to the Cocoa main thread, falling back to OnMainThread only if
+CGEventCreate returns NULL.
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -2537,6 +2537,15 @@
+  */
+ int macdrv_get_cursor_position(CGPoint *pos)
+ {
++    CGEventRef event = CGEventCreate(NULL);
++
++    if (event)
++    {
++        *pos = cgpoint_win_from_mac(CGEventGetLocation(event));
++        CFRelease(event);
++        return TRUE;
++    }
++
+     OnMainThread(^{
+         NSPoint location = [NSEvent mouseLocation];
+         location = [[WineApplicationController sharedController] flippedMouseLocation:location];
