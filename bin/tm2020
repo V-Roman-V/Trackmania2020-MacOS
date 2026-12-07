@@ -35,10 +35,13 @@ readonly INSTALLER_URL="https://static3.cdn.ubi.com/orbit/launcher_installer/Ubi
 # for byte, as the one in Trackmania.exe, so the app looks the same before the game is installed.
 readonly ICON_URL="${TM2020_ICON_URL:-https://ubistatic3-a.akamaihd.net/orbit/uplay_launcher_3_0/assets/8231e71808581ef4d3499fe96ecdf921.ico}"
 readonly CDN_URL="${TM2020_CDN_URL:-http://uplaypc-s-ubisoft.cdn.ubi.com/}"
+readonly OPENPLANET_PAGE_URL="${TM2020_OPENPLANET_PAGE_URL:-https://openplanet.dev/download/next}"
+readonly OPENPLANET_CDN_BASE="${TM2020_OPENPLANET_CDN_BASE:-https://cdn.openplanet.dev/builds/next}"
 readonly INSTALLER="${TM2020_CACHE}/UbisoftConnectInstaller.exe"
 readonly CONNECT_EXE='C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe'
 readonly CONNECT_UNIX="${WINEPREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
 readonly LOGS="${TM2020_ROOT}/logs"
+readonly OPENPLANET_STATE="${TM2020_ROOT}/openplanet.state"
 readonly DOCK_BUNDLES="${WINEPREFIX}/.tm2020-dock"
 LOCAL_STATE="${WINEPREFIX}/drive_c/users/$(id -un)/AppData/Local/Ubisoft Game Launcher/cache/http2/Local State"
 readonly LOCAL_STATE
@@ -308,17 +311,105 @@ record() {
   echo 'Connect has closed, so the recording has ended.'
 }
 
+openplanet_latest_version() {
+  local html version
+  html="$(curl --fail --silent --location --max-time 8 "$OPENPLANET_PAGE_URL" 2>/dev/null)" || return 1
+  version="$(printf '%s\n' "$html" | awk '/<h1 class="title">/ { f = 1; sub(/^.*<h1 class="title">/, "") } f && /[0-9]+\.[0-9]+.*<small/ { sub(/^[^0-9]*/, ""); sub(/[^0-9.].*$/, ""); print; exit }')"
+  [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || return 1
+  printf '%s' "$version"
+}
+
+is_pe_file() {
+  test -f "$1" && test "$(LC_ALL=C head -c 2 "$1" 2>/dev/null)" = 'MZ'
+}
+
+download_openplanet() {
+  local version="$1" dest="${TM2020_CACHE}/OpenplanetNext_${1}.exe" url
+  if is_pe_file "$dest"; then
+    printf '%s' "$dest"
+    return 0
+  fi
+  mkdir -p "$TM2020_CACHE"
+  url="${OPENPLANET_CDN_BASE%/}/OpenplanetNext_${version}.exe"
+  rm -f "${dest}.partial"
+  echo "Downloading Openplanet ${version}" >&2
+  curl --fail --location --retry 3 --max-time 120 --progress-bar --output "${dest}.partial" "$url" || {
+    rm -f "${dest}.partial"
+    return 1
+  }
+  if ! is_pe_file "${dest}.partial"; then
+    rm -f "${dest}.partial"
+    return 1
+  fi
+  mv "${dest}.partial" "$dest"
+  printf '%s' "$dest"
+}
+
+record_openplanet_state() {
+  local version="$1" folder="$2" hash=''
+  if test -f "${folder}/Trackmania.exe"; then
+    hash="$(shasum -a 256 "${folder}/Trackmania.exe" | cut -d ' ' -f 1)"
+  fi
+  printf 'version=%s\ngame_sha256=%s\n' "$version" "$hash" >"$OPENPLANET_STATE"
+}
+
 # Openplanet's installer only installs next to Trackmania.exe, so it needs the game's folder.
+# With no file argument, downloads the latest Openplanet release from openplanet.dev.
 install_openplanet() {
-  local dir
+  local dir folder installer="${1:-}" version=''
   dir="$(game_dir)"
   test -n "$dir" || fail 'Install Trackmania in Ubisoft Connect first.'
   require_closed 'run this again'
+  folder="$(game_folder)"
+  if test -z "$installer"; then
+    version="$(openplanet_latest_version)" || fail "Could not find the latest Openplanet version at ${OPENPLANET_PAGE_URL}."
+    installer="$(download_openplanet "$version")" || fail "Could not download Openplanet ${version}."
+  else
+    test -f "$installer" || fail "Installer not found: ${installer}"
+    version="$(basename "$installer" | sed -nE 's/^OpenplanetNext_([0-9]+(\.[0-9]+){1,3})\.exe$/\1/p')"
+  fi
   mkdir -p "$LOGS"
   dir="${dir%/}"
-  echo "Installing Openplanet into ${dir}"
-  logged "$WINE" "$1" /S "/D=${dir//\//\\}"
+  echo "Installing Openplanet${version:+ ${version}} into ${dir}"
+  logged "$WINE" "$installer" /S "/D=${dir//\//\\}"
+  record_openplanet_state "$version" "$folder"
   echo 'Done. In the game, press F3 to open Openplanet. On most Mac keyboards that is fn and F3.'
+}
+
+# Keep Openplanet installed and up to date once Trackmania is installed, and reinstall it after
+# a Trackmania update. Never blocks offline play: network failures are ignored.
+# Set TM2020_NO_OPENPLANET=1 or create ~/Games/TM2020/openplanet.disabled to opt out.
+sync_openplanet() {
+  local folder dir saved_version='' saved_hash='' current_hash='' latest='' reason='' installer=''
+  ! connect_is_running || return 0
+  test "${TM2020_NO_OPENPLANET:-0}" != 1 || return 0
+  test ! -f "${TM2020_ROOT}/openplanet.disabled" || return 0
+  folder="$(game_folder)"
+  test -f "${folder}/Trackmania.exe" || return 0
+  if test -f "$OPENPLANET_STATE"; then
+    saved_version="$(sed -n 's/^version=//p' "$OPENPLANET_STATE" | head -1)"
+    saved_hash="$(sed -n 's/^game_sha256=//p' "$OPENPLANET_STATE" | head -1)"
+  fi
+  current_hash="$(shasum -a 256 "${folder}/Trackmania.exe" | cut -d ' ' -f 1)"
+  latest="$(openplanet_latest_version || true)"
+  if ! test -f "${folder}/Openplanet.dll"; then
+    reason='missing'
+  elif test -n "$saved_hash" && test "$current_hash" != "$saved_hash"; then
+    reason='game updated'
+  elif test -n "$latest" && test "$latest" != "$saved_version"; then
+    reason="update ${saved_version:-unknown} -> ${latest}"
+  fi
+  test -n "$reason" || return 0
+  test -n "$latest" || latest="$saved_version"
+  test -n "$latest" || return 0
+  installer="$(download_openplanet "$latest" 2>/dev/null)" || return 0
+  dir="$(game_dir)"
+  dir="${dir%/}"
+  mkdir -p "$LOGS"
+  echo "Updating Openplanet (${reason}: ${latest})"
+  if logged "$WINE" "$installer" /S "/D=${dir//\//\\}"; then
+    record_openplanet_state "$latest" "$folder"
+  fi
 }
 
 # Makes an app's icon file out of a PNG, in the sizes macOS asks for.
@@ -461,7 +552,7 @@ uninstall() {
   if test "${#apps[@]}" -gt 0; then rm -rf "${apps[@]}"; fi
   # Removing a folder never follows the prefix's links to your own folders.
   rm -rf "${TM2020_ROOT}/prefix" "${TM2020_ROOT}/dxvk-cache" "${TM2020_ROOT}/logs" \
-    "${TM2020_SUPPORT}/runtime" "${TM2020_SUPPORT}/launcher" "$TM2020_CACHE"
+    "$OPENPLANET_STATE" "${TM2020_SUPPORT}/runtime" "${TM2020_SUPPORT}/launcher" "$TM2020_CACHE"
   rmdir "$TM2020_ROOT" "$TM2020_SUPPORT" 2>/dev/null || true
   echo 'Removed.'
 }
@@ -477,7 +568,7 @@ usage: $(basename "$0") <command>
   diag             Start Connect with a recording, and wait until it closes
   report           Show the report of the last recording again
   stop             Stop Connect and the game
-  openplanet FILE  Install Openplanet with its installer, while the game is closed
+  openplanet [FILE] Install or update Openplanet (downloads latest if FILE is omitted)
   check-download   Tell whether this network lets Connect download from Ubisoft
   prepare          Install Connect if it is missing, and set up the prefix
   install          Run Connect's installer again
@@ -496,6 +587,7 @@ case "${1:-}" in
     require_runtime
     if test "${2:-}" = --record; then prepare_recording; fi
     prepare_connect
+    sync_openplanet
     start_helper
     refresh_app_icon
     # The recording and Connect keep running after this script and the app are done.
@@ -507,6 +599,7 @@ case "${1:-}" in
   connect)
     require_runtime
     prepare_connect
+    sync_openplanet
     start_helper
     exec "$WINE" "$CONNECT_EXE" >"${LOGS}/connect.log" 2>&1
     ;;
@@ -515,9 +608,10 @@ case "${1:-}" in
     "${TM2020_RUNTIME}/bin/wineserver" -k
     ;;
   openplanet)
-    test -f "${2:-}" || usage
+    test "$#" -le 2 || usage
+    if test -n "${2:-}"; then test -f "$2" || usage; fi
     require_runtime
-    install_openplanet "$2"
+    install_openplanet "${2:-}"
     ;;
   check-download)
     check_download
@@ -526,6 +620,7 @@ case "${1:-}" in
     require_runtime
     prepare_recording
     prepare_connect
+    sync_openplanet
     start_helper
     record </dev/null >>"${LOGS}/diagnostics.log" 2>&1 &
     exec "$WINE" "$CONNECT_EXE" >"${LOGS}/connect.log" 2>&1

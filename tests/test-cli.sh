@@ -130,6 +130,28 @@ test -L "${PREFIX}/.tm2020-dock/trackmania.exe" || fail 'missing trackmania.exe 
 test -L "${PREFIX}/.tm2020-dock/upc.exe" || fail 'missing upc.exe dock bundle symlink'
 test -L "${PREFIX}/.tm2020-dock/Trackmania 2020.app/Contents/MacOS/wine" || fail 'missing Trackmania 2020 dock wine symlink'
 
+# Openplanet is installed automatically by default once Trackmania.exe exists, and reinstalled on game update.
+mkdir -p "${PREFIX}/drive_c/users/someone/Games/Trackmania" "${WORK}/op-cdn"
+printf 'game-v1' >"${PREFIX}/drive_c/users/someone/Games/Trackmania/Trackmania.exe"
+printf '<h1 class="title">\n\t1.29.14\t<small class="has-text-grey">for Trackmania</small>\n</h1>\n<h1 class="title">\n\t1.29.5\t<small>for Trackmania</small>\n</h1>\n' >"${WORK}/op-page.html"
+printf 'MZfake-openplanet-installer' >"${WORK}/op-cdn/OpenplanetNext_1.29.14.exe"
+rm -f "${TM2020_ROOT}/openplanet.state" "${PREFIX}/drive_c/users/someone/Games/Trackmania/Openplanet.dll"
+: >"${WORK}/wine.log"
+TM2020_OPENPLANET_PAGE_URL="file://${WORK}/op-page.html" \
+  TM2020_OPENPLANET_CDN_BASE="file://${WORK}/op-cdn" \
+  expect_exit 0 "$TM2020" connect
+grep -qF "OpenplanetNext_1.29.14.exe /S /D=C:\\users\\someone\\Games\\Trackmania" "${WORK}/wine.log" ||
+  fail 'connect did not install Openplanet by default when Trackmania.exe exists'
+grep -qF 'version=1.29.14' "${TM2020_ROOT}/openplanet.state" || fail 'openplanet.state did not record version'
+printf 'game-v2' >"${PREFIX}/drive_c/users/someone/Games/Trackmania/Trackmania.exe"
+touch "${PREFIX}/drive_c/users/someone/Games/Trackmania/Openplanet.dll"
+: >"${WORK}/wine.log"
+TM2020_OPENPLANET_PAGE_URL="file://${WORK}/op-page.html" \
+  TM2020_OPENPLANET_CDN_BASE="file://${WORK}/op-cdn" \
+  expect_exit 0 "$TM2020" connect
+grep -qF "OpenplanetNext_1.29.14.exe /S /D=C:\\users\\someone\\Games\\Trackmania" "${WORK}/wine.log" ||
+  fail 'connect did not auto-reinstall Openplanet after Trackmania.exe changed'
+
 # A prefix folder without its registry is left from a first run that failed, so it is set up
 # again. A finished one is not.
 mkdir -p "$TM2020_CACHE"
