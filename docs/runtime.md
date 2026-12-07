@@ -1,6 +1,6 @@
 # Runtime
 
-The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW64, and draws through MoltenVK 1.4.2. Wine gets five general macOS patches from [TrackMania-MacOS](https://github.com/vakesz/TrackMania-MacOS) and eleven of this project's own. DXVK is built for 32-bit and 64-bit programs. [Building](building.md) explains how the pieces are put together.
+The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW64, and draws through MoltenVK 1.4.2. Wine gets five general macOS patches from [TrackMania-MacOS](https://github.com/vakesz/TrackMania-MacOS) and twelve additional patches (including its named Dock app-bundle patch). DXVK is built for 32-bit and 64-bit programs. [Building](building.md) explains how the pieces are put together.
 
 ## Patches
 
@@ -26,6 +26,7 @@ The runtime is Wine 11.17 built for x86_64. It runs under Rosetta 2 with new WoW
 | Wine 0009 | Buffer per-frame Vulkan present times (`dt_us`, `present_us`) to `TM2020_FRAMETIME_LOG` when set, for `bin/tm2020 diag` and `report` | `bin/tm2020 diag` writes `frametimes.tsv` with negligible overhead (~0.2 µs/frame on the present thread) and zero overhead when unset |
 | Wine 0010 | Complete non-overlapped `ws2_32` non-blocking `recv()` / `recvfrom()` without allocating a server async or making a second `set_async_direct_result` round-trip. Only on sockets nothing watches for input: with `WSAEventSelect`, `WSAAsyncSelect` or a pending `select()` on the socket, the shortcut would report the data being read as a new `FD_READ`, so those sockets keep Wine's usual path | `tests/probes/sockcheck.c`: all 14 UDP/TCP/overlapped/`WSAEventSelect` checks pass, and non-blocking empty `recvfrom()` drops from 17.8 µs to 7.2 µs. The check for no `FD_READ` after draining fails if every socket takes the shortcut |
 | Wine 0011 | When `TM2020_SLOWCALL_LOG` is set, log each call that kept a thread waiting: a wineserver request over 1 ms (`TM2020_SLOWCALL_US`), a wait of the main thread over 40 ms (`TM2020_SLOWWAIT_US`) on an object, a lock or a sleep, and a call in winemac.drv that waited over 1 ms for the Mac's main thread, with the function that called. The report matches them to freezes | `tests/probes/slowcheck.c`: all checks pass in both runs. A wineserver round trip costs 0.1 to 0.4 µs more while the log is on, about 8 µs either way, and nothing more while it is off |
+| Wine 0012 | Start Wine processes through named `.app` bundle symlinks in `WINE_APP_BUNDLES` so macOS shows "Trackmania 2020" and "Ubisoft Connect" in the Dock instead of "wine" (adapted from [TrackMania-MacOS](https://github.com/vakesz/TrackMania-MacOS), MIT) | `tests/test-cli.sh` checks the generated `.tm2020-dock` bundles and symlinks; verified in-game in the macOS Dock |
 
 Sign-in started to pass after D9VK 0001 and a fresh browser profile for Connect were tried together, so it isn't known which of the two mattered. If sign-in breaks after a Connect update, look at both first.
 

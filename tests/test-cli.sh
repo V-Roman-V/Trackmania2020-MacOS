@@ -125,6 +125,11 @@ expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
 grep -qF "OpenplanetNext.exe /S /D=C:\\users\\someone\\Games\\Trackmania" "${WORK}/wine.log" ||
   fail "Openplanet's installer did not get the game folder: $(tail -n 1 "${WORK}/wine.log")"
 
+# Dock app bundles for Wine 0012 are created inside the prefix.
+test -L "${PREFIX}/.tm2020-dock/trackmania.exe" || fail 'missing trackmania.exe dock bundle symlink'
+test -L "${PREFIX}/.tm2020-dock/upc.exe" || fail 'missing upc.exe dock bundle symlink'
+test -L "${PREFIX}/.tm2020-dock/Trackmania 2020.app/Contents/MacOS/wine" || fail 'missing Trackmania 2020 dock wine symlink'
+
 # A prefix folder without its registry is left from a first run that failed, so it is set up
 # again. A finished one is not.
 mkdir -p "$TM2020_CACHE"

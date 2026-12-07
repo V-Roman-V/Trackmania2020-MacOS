@@ -39,6 +39,7 @@ readonly INSTALLER="${TM2020_CACHE}/UbisoftConnectInstaller.exe"
 readonly CONNECT_EXE='C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe'
 readonly CONNECT_UNIX="${WINEPREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
 readonly LOGS="${TM2020_ROOT}/logs"
+readonly DOCK_BUNDLES="${WINEPREFIX}/.tm2020-dock"
 LOCAL_STATE="${WINEPREFIX}/drive_c/users/$(id -un)/AppData/Local/Ubisoft Game Launcher/cache/http2/Local State"
 readonly LOCAL_STATE
 readonly WINE="${TM2020_RUNTIME}/bin/wine"
@@ -154,6 +155,46 @@ check_download() {
   fi
 }
 
+# Builds minimal .app wrappers for Wine 0012 (WINE_APP_BUNDLES) so macOS shows
+# "Trackmania 2020" and "Ubisoft Connect" in the Dock instead of "wine".
+write_dock_bundle() {
+  local root="$1" name="$2" id="$3" category="$4" loader="${TM2020_RUNTIME}/lib/wine/x86_64-unix/wine"
+  local contents="${root}/${name}.app/Contents"
+  test -x "$loader" || loader="$WINE"
+  mkdir -p "${contents}/MacOS"
+  ln -s "$loader" "${contents}/MacOS/wine"
+  cat >"${contents}/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>wine</string>
+  <key>CFBundleIdentifier</key><string>${id}</string>
+  <key>CFBundleName</key><string>${name}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSApplicationCategoryType</key><string>${category}</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+}
+
+prepare_dock_bundles() {
+  local stage="${DOCK_BUNDLES}.partial"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  write_dock_bundle "$stage" 'Trackmania 2020' 'local.trackmania2020-macos.dock.trackmania' 'public.app-category.racing-games'
+  write_dock_bundle "$stage" 'Ubisoft Connect' 'local.trackmania2020-macos.dock.ubisoft-connect' 'public.app-category.utilities'
+  ln -s 'Trackmania 2020.app' "${stage}/trackmania.exe"
+  ln -s 'Trackmania 2020.app' "${stage}/trackmanialauncher.exe"
+  ln -s 'Ubisoft Connect.app' "${stage}/upc.exe"
+  ln -s 'Ubisoft Connect.app' "${stage}/ubisoftconnect.exe"
+  ln -s 'Ubisoft Connect.app' "${stage}/ubisoftgamelauncher.exe"
+  rm -rf "$DOCK_BUNDLES"
+  mv "$stage" "$DOCK_BUNDLES"
+  export WINE_APP_BUNDLES="$DOCK_BUNDLES"
+}
+
 prepare_connect() {
   test -f "$CONNECT_UNIX" || install_connect
   use_software_compositing
@@ -161,6 +202,7 @@ prepare_connect() {
   # DXVK answers for with the identity in config/dxvk.conf.
   use_dxvk UplayWebCore.exe x32 syswow64
   use_dxvk Trackmania.exe x64 system32
+  prepare_dock_bundles
   mkdir -p "$LOGS" "${TM2020_ROOT}/dxvk-cache"
 }
 
