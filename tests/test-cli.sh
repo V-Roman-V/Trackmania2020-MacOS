@@ -152,6 +152,28 @@ TM2020_OPENPLANET_PAGE_URL="file://${WORK}/op-page.html" \
 grep -qF "OpenplanetNext_1.29.14.exe /S /D=C:\\users\\someone\\Games\\Trackmania" "${WORK}/wine.log" ||
   fail 'connect did not auto-reinstall Openplanet after Trackmania.exe changed'
 
+# game_dir handles mixed-case registry keys and escaped backslashes (C:\\...), and falls back to Connect's default folder.
+cp "${PREFIX}/system.reg" "${WORK}/system.reg.saved"
+cat >"${PREFIX}/system.reg" <<'REG'
+[Software\\WOW6432Node\\Ubisoft\\Launcher\\Installs\\5595] 1793599005
+"installdir"="C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\Trackmania\\"
+
+REG
+: >"${WORK}/wine.log"
+expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
+grep -qF 'OpenplanetNext.exe /S /D=C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Trackmania' "${WORK}/wine.log" ||
+  fail "escaped-backslash InstallDir not parsed: $(tail -n 1 "${WORK}/wine.log")"
+
+# Fallback to Connect's default folder when system.reg has no 5595 key.
+printf 'WINE REGISTRY Version 2\n' >"${PREFIX}/system.reg"
+mkdir -p "${PREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania"
+printf 'game' >"${PREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania/Trackmania.exe"
+: >"${WORK}/wine.log"
+expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
+grep -qF 'OpenplanetNext.exe /S /D=C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Trackmania' "${WORK}/wine.log" ||
+  fail "default Trackmania folder fallback failed: $(tail -n 1 "${WORK}/wine.log")"
+mv "${WORK}/system.reg.saved" "${PREFIX}/system.reg"
+
 # A prefix folder without its registry is left from a first run that failed, so it is set up
 # again. A finished one is not.
 mkdir -p "$TM2020_CACHE"

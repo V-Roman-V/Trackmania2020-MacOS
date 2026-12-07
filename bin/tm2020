@@ -218,8 +218,22 @@ start_helper() {
 
 # Connect records where it installed the game.
 game_dir() {
-  sed -n '/^\[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher\\\\Installs\\\\5595\]/,/^$/s/^"InstallDir"="\(.*\)"$/\1/p' \
-    "${WINEPREFIX}/system.reg" 2>/dev/null
+  local dir
+  dir="$(awk '
+    BEGIN { inside = 0 }
+    /^\[/ { inside = (tolower($0) ~ /^\[software\\\\wow6432node\\\\ubisoft\\\\launcher\\\\installs\\\\5595\]/) }
+    inside && tolower($0) ~ /^"installdir"="/ {
+      sub(/^[^=]*="/, "")
+      sub(/"\r?$/, "")
+      gsub(/\\\\/, "/")
+      print
+      exit
+    }
+  ' "${WINEPREFIX}/system.reg" 2>/dev/null || true)"
+  if test -z "$dir" && test -f "${WINEPREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania/Trackmania.exe"; then
+    dir='C:/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania/'
+  fi
+  printf '%s' "$dir"
 }
 
 # The game's folder on the Mac, or nothing before the game is installed.
@@ -228,6 +242,7 @@ game_folder() {
   dir="$(game_dir)"
   case "$dir" in
     [Cc]:/*) dir="${WINEPREFIX}/drive_c/${dir#?:/}" ;;
+    [Zz]:/*) dir="/${dir#?:/}" ;;
   esac
   printf '%s' "${dir%/}"
 }
