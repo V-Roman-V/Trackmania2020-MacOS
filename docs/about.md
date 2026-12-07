@@ -6,7 +6,7 @@
 | --- | --- |
 | Ubisoft Connect | Opens, signs in, downloads and updates the game |
 | The game | Draws correctly on Apple's Metal |
-| Frame rate | Median 123 FPS in fullscreen at 1800×1169, see [Frame rate](#frame-rate) |
+| Frame rate | Median 145 FPS in fullscreen at 1800×1169, see [Frame rate](#frame-rate) |
 | Online races | Work, with free Starter access and with Club access |
 | Openplanet | Works, with plugins from its Plugin Manager. One command installs it, see [Openplanet](openplanet.md) |
 | Fullscreen | Works on the Mac's own display. While an external display is connected, the game stays in a window |
@@ -35,9 +35,9 @@ A standard Wine setup doesn't get far with Trackmania on a Mac. These are the pr
 
 | Display | Settings | Frame rate |
 | --- | --- | --- |
-| Fullscreen, 1800×1169 | Shadows High, 4x MSAA, capped at 150 | Median 123 FPS over 36 minutes, and 106 FPS or more 90% of the time. Each map's median was between 113 and 149 |
+| Fullscreen, 1800×1169 | Shadows High, 4x MSAA, capped at 150 | Median 145 FPS over 11 minutes on two maps, and 111 FPS or more 90% of the time. The two maps' medians were 146 and 143, and four shorter runs had medians between 131 and 148 |
 
-Measured on a MacBook Pro with M5 Pro. The [development notes](development.md#metrics) have more measurements and how they were taken.
+Measured on a MacBook Pro with M5 Pro, with version 1.1 and [Trackmania 2020 Diagnostics](diagnostics.md), which counts every frame outside loading screens. The [development notes](development.md#metrics) have more measurements and how they were taken.
 
 ## Questions
 

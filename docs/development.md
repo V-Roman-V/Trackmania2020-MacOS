@@ -126,7 +126,7 @@ Measured on an Apple M5 Pro with macOS 27.0.1 on 2 November 2026. The offline te
 | Metric | Result | Measured |
 | --- | --- | --- |
 | Frame rate | About 120–150 at 1600×900 windowed with Shadows High and 4x MSAA, capped at 150 | In play |
-| Frame rate in fullscreen | Median 123, slowest 10% at 106 or below, at 1800×1169 with Shadows High and 4x MSAA, capped at 150, over 36 minutes; each map's median was between 113 and 149 | In play |
+| Frame rate in fullscreen | Median 145, slowest 10% of the time at 111 or below, at 1800×1169 with Shadows High and 4x MSAA, capped at 150, over 11 minutes on two maps with medians of 146 and 143; four shorter runs had medians between 131 and 148. From each frame outside loading screens, in Diagnostics reports of version 1.1 on macOS 27.2.1, 7 December 2026 | In play |
 | Shadows on High | Correct with `patches/d9vk/0003`, almost black without it | In play |
 | Real fullscreen | Works at 1800×1169 with one display | In play |
 | Pipelines the game has used so far | 694 (668 graphics, 26 compute) | In play |
