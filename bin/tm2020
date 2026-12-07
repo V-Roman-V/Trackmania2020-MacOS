@@ -254,7 +254,7 @@ record() {
   local ended report
   while :; do
     ended="$(session monitor "${LOGS}/session.tsv" "$(shader_cache)")"
-    if test -f "${LOGS}/session.tsv" && test "$(wc -l <"${LOGS}/session.tsv")" -ge 2; then
+    if test "$ended" != none && test -f "${LOGS}/session.tsv" && test "$(wc -l <"${LOGS}/session.tsv")" -ge 2; then
       report="${LOGS}/trackmania-diagnostics-$(date +%Y-%m-%d-%H%M%S).txt"
       write_report >"$report"
       echo "The report is ${report}"

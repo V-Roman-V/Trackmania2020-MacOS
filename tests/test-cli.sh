@@ -223,6 +223,11 @@ if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
     read -r ended after < <(record_game)
     test "$ended" = quit || fail "a run after which nothing was left ended with '${ended}'"
 
+    # Without the game nothing is recorded, and the last run's samples stay.
+    cp "${WORK}/session.tsv" "${WORK}/last.tsv"
+    test "$(monitor)" = none || fail 'a recording without the game did not say so'
+    cmp -s "${WORK}/session.tsv" "${WORK}/last.tsv" || fail "a recording without the game replaced the last run's samples"
+
     # Each run of the game gets a report and a window of its own, and the recording ends with
     # Connect. Starting the game and then the game itself is one run. The JavaScript runs for real
     # here, and the windows are written down.

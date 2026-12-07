@@ -1,19 +1,20 @@
 // Records how a play session goes, and writes a report about it that is safe to share.
 //
-//   osascript -l JavaScript session.js monitor <session.tsv> [shader cache file]   prints closed or quit
+//   osascript -l JavaScript session.js monitor <session.tsv> [shader cache file]   prints closed, quit or none
 //   osascript -l JavaScript session.js report <logs folder> <version> <runtime folder> <game folder> <settings file>
 //
 // monitor records one run of the game. It waits for the game, then samples CPU and GPU use, memory
 // pressure and swap, the size of DXVK's shader cache, the thermal state and the power source every
 // 2 seconds. It prints closed once the game has closed while Connect still runs, which can start it
-// again, and quit once no Windows program runs. The game is started by a step that runs as
-// Trackmania.exe too, draws nothing and then starts the game itself, so a game that closes without
-// having drawn a frame doesn't end the run. Each sample takes a few ps calls, one ioreg call, one
-// pmset call and one sysctl and vm_stat call: about a percent of one core, and none of it on the
-// game's threads. TM2020_SAMPLE_SECONDS changes the interval, which the tests make short. The frame
-// times come from Wine itself, written to frametimes.tsv in the same folder (patches/wine/0009).
-// Every run of the game adds to that file, and to connect.log, where Wine, DXVK and MoltenVK write
-// their errors.
+// again, quit once no Windows program runs, and none if the game didn't run. It starts session.tsv
+// again only when the game starts, so the file keeps the last run until then. The game is started
+// by a step that runs as Trackmania.exe too, draws nothing and then starts the game itself, so a
+// game that closes without having drawn a frame doesn't end the run. Each sample takes a few ps
+// calls, one ioreg call, one pmset call and one sysctl and vm_stat call: about a percent of one
+// core, and none of it on the game's threads. TM2020_SAMPLE_SECONDS changes the interval, which the
+// tests make short. The frame times come from Wine itself, written to frametimes.tsv in the same
+// folder (patches/wine/0009). Every run of the game adds to that file, and to connect.log, where
+// Wine, DXVK and MoltenVK write their errors.
 //
 // report reads those files, keeping the frames of the game processes that session.tsv names and
 // the part of connect.log written during the run, and adds facts about the Mac, the runtime and
@@ -189,10 +190,7 @@ function powerSource() {
 }
 
 function monitor(path, shaderCache = '') {
-  if (!$(COLUMNS.join('\t') + '\n').writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null))
-    throw new Error('Cannot write ' + path)
-  const out = $.NSFileHandle.fileHandleForWritingAtPath(path)
-  out.seekToEndOfFile
+  let out = null
   const info = $.NSProcessInfo.processInfo
   const frames = path.replace(/[^/]*$/, 'frametimes.tsv')
   const connectLog = path.replace(/[^/]*$/, 'connect.log')
@@ -220,6 +218,12 @@ function monitor(path, shaderCache = '') {
       seen = false
     }
     if (game.length) {
+      if (!out) {
+        if (!$(COLUMNS.join('\t') + '\n').writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null))
+          throw new Error('Cannot write ' + path)
+        out = $.NSFileHandle.fileHandleForWritingAtPath(path)
+        out.seekToEndOfFile
+      }
       seen = true
       for (const pid of game) if (!gamePids.includes(pid)) gamePids.push(pid)
       const used = {game: 0, wineserver: 0, other: 0}
@@ -249,12 +253,14 @@ function monitor(path, shaderCache = '') {
     previousTime = now
     previousLog = fileSize(connectLog)
   }
+  if (!out) return 'none'
   out.closeFile
   return ended
 }
 
 // The frame times between the given seconds of the program that presented the most frames then,
-// among the given ones if there are any, as parallel arrays.
+// among the given ones if there are any, as parallel arrays, and when its first frame came. That
+// one has no time of its own.
 function frameTimes(path, from, to, pids = []) {
   const byPid = {}
   for (const line of readText(path).split('\n')) {
@@ -262,15 +268,17 @@ function frameTimes(path, from, to, pids = []) {
     if (fields.length !== 4) continue
     const wall = Number(fields[1])
     const frame = Number(fields[2])
-    if (!(frame > 0) || !isFinite(wall) || wall < from || wall > to) continue
+    if (!isFinite(wall) || wall < from || wall > to) continue
     if (pids.length && !pids.includes(fields[0])) continue
-    const program = byPid[fields[0]] || (byPid[fields[0]] = {wall: [], frame: [], present: []})
+    const program = byPid[fields[0]] || (byPid[fields[0]] = {wall: [], frame: [], present: [], first: wall})
+    program.first = Math.min(program.first, wall)
+    if (!(frame > 0)) continue
     program.wall.push(wall)
     program.frame.push(frame)
     program.present.push(Number(fields[3]) || 0)
   }
   return Object.values(byPid).reduce((best, program) => program.wall.length > best.wall.length ? program : best,
-    {wall: [], frame: [], present: []})
+    {wall: [], frame: [], present: [], first: Infinity})
 }
 
 function sessionRows(path) {
@@ -476,7 +484,7 @@ function numbers(rows, key) {
 function frameFacts(times, rows) {
   const lines = []
   const count = times.wall.length
-  const start = times.wall[0]
+  const start = Math.min(times.first, times.wall[0])
   const loading = findLoading(times)
   const isLoading = wall => loading.some(window => window.from <= wall && wall <= window.to)
   const whole = []
