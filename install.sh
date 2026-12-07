@@ -93,6 +93,7 @@ install_runtime() {
   mkdir -p "$partial"
   tar -xJf "$archive" -C "$partial" --strip-components 1
   "${partial}/bin/wine" --version >/dev/null || fail 'The downloaded runtime does not start.'
+  rm -rf "$TM2020_RUNTIME"
   mv "$partial" "$TM2020_RUNTIME"
   rm -f "$archive"
 }

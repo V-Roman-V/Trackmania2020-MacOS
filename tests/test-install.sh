@@ -156,6 +156,12 @@ grep -qxF -- "-n -a ${TM2020_APP} --args --record" "${WORK}/opened.log" ||
 expect_exit 0 "${PROJECT}/install.sh"
 expect_output "The runtime ${VERSION} is already installed"
 
+# A broken/empty leftover runtime folder from an interrupted install is replaced cleanly.
+rm -rf "$RUNTIME"
+mkdir -p "$RUNTIME"
+expect_exit 0 "${PROJECT}/install.sh"
+test -x "${RUNTIME}/bin/wine" || fail 'install.sh nested partial runtime inside leftover folder'
+
 # The app works without the checkout, and with nothing else set.
 : >"${WORK}/wine.log"
 expect_exit 0 env -u TM2020_ROOT -u TM2020_SUPPORT -u TM2020_CACHE -u TM2020_APP -u TM2020_REPO \
