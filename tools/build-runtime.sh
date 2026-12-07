@@ -211,6 +211,13 @@ build_wine() {
   run_in "$build" 'wine: make install-lib' /usr/bin/make -j"$TM2020_JOBS" install-lib DESTDIR="$stage"
   rm -rf "$TREE"
   ditto "${stage}/runtime" "$TREE"
+  # The slow-call log (patches/wine/0011) has the number of each wineserver request, and the
+  # report finds its name on that line of this file, counted from 0.
+  mkdir -p "${TREE}/share/tm2020"
+  sed -n '/^static const char \* const req_names\[REQ_NB_REQUESTS\] =/,/^};/s/^ *"\([a-z0-9_]*\)",$/\1/p' \
+    "${source}/server/request_trace.h" >"${TREE}/share/tm2020/server-requests.txt"
+  test "$(wc -l <"${TREE}/share/tm2020/server-requests.txt")" -gt 100 ||
+    fail "Wine's request names were not found in ${source}/server/request_trace.h."
 }
 
 # Prints the rpath that leads from a folder in the runtime to its lib folder.

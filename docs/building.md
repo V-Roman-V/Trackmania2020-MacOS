@@ -26,7 +26,7 @@ Everything generated goes under `.build`, which is never committed.
 1. Checks for an Apple Silicon Mac with Rosetta, the full Xcode and Homebrew, and installs the Homebrew tools that are missing: `mingw-w64`, `meson`, `ninja`, `glslang`, `bison`, `flex` and `pkgconf`.
 2. Downloads the sources pinned in `config/sources.json` into `.build/runtime/sources`. Wine and D9VK come from git at fixed revisions. MoltenVK and the six libraries come as release archives, which have to match their SHA-256. Then it applies `patches/wine/base` and `patches/wine` to Wine.
 3. Builds freetype, gmp, nettle, libtasn1, libunistring, gnutls and MoltenVK for x86_64, then Wine for 32-bit and 64-bit Windows programs.
-4. Puts the runtime together. Every macOS binary is relinked to the libraries next to it, stripped and signed, and the license files of every source are copied into `licenses`.
+4. Puts the runtime together. Every macOS binary is relinked to the libraries next to it, stripped and signed, and the license files of every source are copied into `licenses`. `share/tm2020/server-requests.txt` lists wineserver's requests by number, for the report to name the ones in `slowcalls.tsv`.
 5. Builds `d3d11.dll` and `dxgi.dll` from the D9VK source for 32-bit and 64-bit programs, with the patches for each, and `connect-idle.exe`.
 6. Checks that no file contains the checkout path, so nobody's home folder ends up in a runtime. Checks that no binary calls a function that macOS 14 doesn't have without checking the macOS version first: the SDK is newer than that, and such a call crashes on older macOS. Then it moves the result to `~/Library/Application Support/Trackmania2020/runtime/<VERSION>`.
 
@@ -84,6 +84,7 @@ export WINEPREFIX="$PWD/prefix" WINEDLLOVERRIDES='dxgi,d3d11,d3dcompiler_47=n;ms
 | `idlecheck.exe` | Whether `WaitForInputIdle` still succeeds when a program signals its idle event only once, as Wine 0007 does, and what one look at the message queue costs |
 | `priocheck.exe` | Whether priority classes and thread priorities read back right with 64 threads running, and what a `SetPriorityClass` that changes nothing costs, for Wine 0008 |
 | `sockcheck.exe` | Non-blocking, overlapped and `WSAEventSelect` receives on UDP and TCP, including that reading data `FD_READ` announced doesn't announce it again, and what an empty non-blocking `recvfrom` costs, for Wine 0010. Every line has to say `ok` |
+| `slowcheck.exe` | Whether Wine 0011 logs the main thread's long sleeps, waits for events and locks, and leaves out short ones and other threads'. Run it with `TM2020_SLOWCALL_LOG="$PWD/slowcalls.tsv"`, then again with `TM2020_SLOWCALL_US=0` too, which logs every request and `GetCursorPos` waiting for the Mac's main thread. Every line has to say `ok` |
 
 To see what the game itself asks for, `bin/tm2020 connect` writes Wine's output to `~/Games/TM2020/logs/connect.log`. After a run, count `Failed to compile pipeline` and `Shader library compile failed` there. Both should be zero.
 

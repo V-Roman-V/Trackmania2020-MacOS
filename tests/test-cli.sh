@@ -63,7 +63,7 @@ touch "${TM2020_RUNTIME}/libexec/connect-idle.exe"
 cat >"${TM2020_RUNTIME}/bin/wine" <<SH
 #!/bin/sh
 printf '%s\n' "\$WINEDLLOVERRIDES \$*" >>"${WORK}/wine.log"
-test -z "\$TM2020_FRAMETIME_LOG" || printf '%s\n' "\$TM2020_FRAMETIME_LOG \$*" >>"${WORK}/recorded.log"
+test -z "\$TM2020_FRAMETIME_LOG" || printf '%s\n' "\$TM2020_FRAMETIME_LOG \$TM2020_SLOWCALL_LOG \$*" >>"${WORK}/recorded.log"
 SH
 cp "${TM2020_RUNTIME}/bin/wine" "${TM2020_RUNTIME}/bin/wineserver"
 chmod +x "${TM2020_RUNTIME}/bin/wine" "${TM2020_RUNTIME}/bin/wineserver"
@@ -157,8 +157,8 @@ grep -qF "session.tsv ${TM2020_ROOT}/dxvk-cache/Trackmania.dxvk-cache" "${WORK}/
   fail "the recorder was not given the shader cache: $(cat "${WORK}/osascript.log")"
 grep -qF 'recording has ended' "${LOGS}/diagnostics.log" || fail "the recorder did not end: $(cat "${LOGS}/diagnostics.log")"
 if grep -qF 'The report is' "${LOGS}/diagnostics.log"; then fail 'a report was written without the game'; fi
-grep -qF "${LOGS}/frametimes.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
-  fail 'Connect was started without the frame time log'
+grep -qF "${LOGS}/frametimes.tsv ${LOGS}/slowcalls.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
+  fail 'Connect was started without the frame time and slow call logs'
 test -f "${LOGS}/frametimes.tsv" || fail 'the frame time log was not made'
 
 # The recorder samples while the game runs, and the run is over once a game that has drawn frames
@@ -258,17 +258,34 @@ fi
 
 # The report comes from a recording. Three minutes of the game at 7 ms a frame, with a loading
 # screen at the start and two freezes in play, and a few frames from another program. An earlier
-# run of the game, with more frames than this one, isn't part of this run's report.
-awk 'BEGIN {
+# run of the game, with more frames than this one, isn't part of this run's report. Wine names
+# the calls that kept the game waiting: one while it started, one in a loading screen, a few in
+# play, three threads held up at once, and two during the longer freeze. Names that aren't a
+# function's, and kinds it doesn't know, are left out.
+awk -v calls="${LOGS}/slowcalls.tsv" 'BEGIN {
   for (i = 0; i < 40000; i++) printf "1111\t%.3f\t16667\t20\n", 1799990000 + i * 0.016667, 16667
+  printf "1111\t1799990001.000\t5\tmain\t-\t0\n1111\t1799990100.000\t5\twait\tsleep\t900000\n" > calls
+  printf "4242\t1799999990.000\t100\tmain\t-\t0\n4242\t1799999990.100\t100\twait\tsleep\t50000\n" > calls
+  printf "4242\t1800000001.000\t101\tserver\t7\t30000\n" > calls
   t = 1800000000
   for (i = 0; i < 25700; i++) {
     dt = i < 10 ? 200000 : i == 10 ? 800000 : i == 8600 ? 80000 : i == 17200 ? 120000 : 7000
     t += dt / 1e6
     printf "4242\t%.3f\t%d\t%d\n", t, dt, (i == 17200 ? 30000 : 20)
+    if (i == 12000) {
+      printf "4242\t%.3f\t101\tserver\t7\t2500\n4242\t%.3f\t100\tmacos\tmacdrv_get_cursor_position\t1500\n", t, t > calls
+      printf "4242\t%.3f\t100\tmacos\t/Users/secret\t1500\n4242\t%.3f\t100\tsecret\tsecret\t1500\n", t, t > calls
+    }
+    if (i == 17200)
+      printf "4242\t%.3f\t100\twait\tlock\t95000\n4242\t%.3f\t100\tserver\t44\t4000\n", t - 0.01, t > calls
+    if (i == 20000)
+      for (thread = 101; thread <= 103; thread++) printf "4242\t%.3f\t%d\tserver\t7\t20000\n", t, thread > calls
   }
   for (i = 0; i < 50; i++) printf "77\t%.3f\t16000\t10\n", 1800000000 + i, 16000
 }' >"${LOGS}/frametimes.tsv"
+mkdir -p "${TM2020_RUNTIME}/share/tm2020"
+awk 'BEGIN { for (i = 0; i < 50; i++) print (i == 44 ? "get_message" : i == 7 ? "select" : "request_" i) }' \
+  >"${TM2020_RUNTIME}/share/tm2020/server-requests.txt"
 # Connect's log holds errors from before the run, which aren't counted, and from the run, which
 # are, though their words are not to be copied.
 {
@@ -321,6 +338,14 @@ expect_output "Pipelines DXVK couldn't make    1"
 expect_output 'MoltenVK errors                 1'
 expect_output 'DXVK errors                     1'
 expect_output 'Wine errors                     3 (winediag 2, module 1)'
+expect_output 'wineserver, main thread        1 over 1 ms, longest 4.0 ms: get_message 1'
+expect_output 'wineserver, other threads      4 over 1 ms, longest 20 ms: select 4'
+expect_output 'Mac main thread                1 over 1 ms, longest 1.5 ms: macdrv_get_cursor_position 1'
+expect_output 'Main thread waiting            1 over 40 ms, longest 95 ms: lock 1'
+expect_output 'wineserver stopped answering   1: 2:22 for 20 ms'
+expect_output 'Starting and loading screens   2, longest 50 ms'
+expect_output '2:03 120 ms   main thread waited 95 ms (lock), wineserver get_message 4.0 ms on the main thread'
+expect_output '1:02 80 ms    no call waited'
 expect_output 'game, all threads                    median 230'
 
 # Nothing that names the person or this Mac may get in, whatever the files around it hold.

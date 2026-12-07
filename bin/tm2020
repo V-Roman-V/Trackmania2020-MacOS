@@ -224,8 +224,9 @@ prepare_recording() {
   require_closed 'start the recording again'
   mkdir -p "$LOGS"
   export WINEDEBUG="fixme-all,+timestamp,+pid${TM2020_TRACE:+,${TM2020_TRACE}}"
-  export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv"
+  export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv" TM2020_SLOWCALL_LOG="${LOGS}/slowcalls.tsv"
   : >"$TM2020_FRAMETIME_LOG"
+  : >"$TM2020_SLOWCALL_LOG"
 }
 
 # The report reads only the recording, facts about the Mac, the game's display settings, and how

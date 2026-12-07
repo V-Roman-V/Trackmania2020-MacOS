@@ -21,6 +21,7 @@ The report is a plain text file named like `trackmania-diagnostics-2026-12-07-01
 - **Software:** the version of this project and its runtime, whether Openplanet is installed, and how much the shader cache grew.
 - **The game's display settings:** display mode, resolution, frame rate limit and graphics quality. Only these are read from the game's settings.
 - **How the game ran:** frame rate, how often and how long it froze, how long the game took to start and each map to load, and CPU and GPU use, for the whole session and for each minute.
+- **What the game waited for:** which of Wine's calls kept the game's threads waiting, by the names they have in Wine's code, and which of them came during the longest freezes.
 - **Errors, as counts:** how many crashes, lost GPUs, shaders that failed to compile and other known errors Wine, DXVK and MoltenVK logged during the run. Only the numbers, never the messages.
 
 ## What it never holds
@@ -43,6 +44,7 @@ A recording leaves these files in `~/Games/TM2020/logs`:
 | --- | --- |
 | `frametimes.tsv` | One line per frame from Wine's Vulkan present (patch 0009): process id, wall time in seconds, time since the last frame and time spent in the present call, in microseconds. Every run of the game while Connect is open adds to it |
 | `session.tsv` | One line every 2 seconds during the last run of the game: CPU use of the game, wineserver and other Windows programs in % of one core, the game's thread count and busiest threads, GPU use, the game's memory, thermal state (0 nominal to 3 critical), Low Power Mode, power source, the game's process id, when the run's first `Trackmania.exe` started, memory pressure (1 normal, 2 warning, 4 critical), swap in use and read back since the last line in MB, the size of DXVK's shader cache in KB, and how long `connect.log` was when the line's 2 seconds began |
+| `slowcalls.tsv` | One line for each call that kept a thread of a Wine program waiting (patch 0011): process id, wall time in seconds when it ended, Windows thread id, kind, name and how long it took in microseconds. `server` is a wineserver request over 1 ms, named by its number in the runtime's `share/tm2020/server-requests.txt`. `wait` is a wait of the main thread over 40 ms: `object` through wineserver, `lock` for a lock or condition variable, `sleep`, and `-timeout` when it ran out. `macos` is a call over 1 ms that waited for the Mac's main thread, named by the function in winemac.drv that made it. `main` names each process's main thread |
 | `diagnostics.log` | What the recorder did |
 | `trackmania-diagnostics-*.txt` | The reports, one for each run of the game. Each keeps the frames of the game processes its run names |
 
@@ -53,5 +55,7 @@ The report counts freezes over 50 ms that come in bursts, three or more within 2
 The shader cache, `~/Games/TM2020/dxvk-cache/Trackmania.dxvk-cache`, grows each time the game uses shaders DXVK hasn't seen before, and those first uses freeze. Swap read back while the game runs means the Mac ran short of memory, which also freezes.
 
 Of `connect.log`, the report reads only what was written during the run, and counts lines: `wine: Unhandled` and `to unimplemented function` as crashes, `VK_ERROR_DEVICE_LOST` as a lost GPU, `VK_ERROR_OUT_OF_*_MEMORY` and `out of memory`, MoltenVK's `compile failed (Error code` and `Unable to convert SPIR-V to MSL` as shaders Metal couldn't compile, DXVK's `Failed to compile pipeline` and `Failed to create pipeline`, and every `[mvk-error]` and DXVK `err:` line. Wine's own `err:` lines are counted by debug channel. A few `winediag`, `ole` and `combase` errors are usual and harmless.
+
+"What the game waited for" sorts those calls of the game into ones on its main thread and on others, while playing: after the first frame and outside loading screens. A freeze in "During the longest freezes" lists the calls that overlapped it. A wineserver request that takes over 1 ms, when it usually takes about 10 µs, means wineserver was busy with another program or wasn't running. "wineserver stopped answering" names the moments when three or more threads waited 10 ms or more for it at once, which holds up the game even when the frame stays under 50 ms. A long wait of the main thread means it waited for another thread. A freeze with no call means the game, or Rosetta translating code the game hadn't run yet, was working.
 
 [tools/session.js](../tools/session.js) does the recording and the report.

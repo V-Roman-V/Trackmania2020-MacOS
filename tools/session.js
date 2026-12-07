@@ -13,14 +13,16 @@
 // calls, one ioreg call, one pmset call and one sysctl and vm_stat call: about a percent of one
 // core, and none of it on the game's threads. TM2020_SAMPLE_SECONDS changes the interval, which the
 // tests make short. The frame times come from Wine itself, written to frametimes.tsv in the same
-// folder (patches/wine/0009). Every run of the game adds to that file, and to connect.log, where
-// Wine, DXVK and MoltenVK write their errors.
+// folder (patches/wine/0009), and so do the calls that kept the game's threads waiting, in
+// slowcalls.tsv (patches/wine/0011). Every run of the game adds to those files, and to connect.log,
+// where Wine, DXVK and MoltenVK write their errors.
 //
-// report reads those files, keeping the frames of the game processes that session.tsv names and
-// the part of connect.log written during the run, and adds facts about the Mac, the runtime and
-// the game's display settings. People attach it to GitHub issues, so each fact comes from a field
-// known to hold nothing personal: no names, accounts, serial numbers or file paths. connect.log
-// can hold those, so of it the report only counts the lines that match a few known errors.
+// report reads those files, keeping the frames and calls of the game processes that session.tsv
+// names and the part of connect.log written during the run, and adds facts about the Mac, the
+// runtime and the game's display settings. People attach it to GitHub issues, so each fact comes
+// from a field known to hold nothing personal: no names, accounts, serial numbers or file paths.
+// connect.log can hold those, so of it the report only counts the lines that match a few known
+// errors, and of the calls it keeps only names from Wine's code.
 //
 // This is JavaScript for osascript, because python3 needs Apple's command line tools.
 ObjC.import('Foundation')
@@ -44,6 +46,9 @@ const BURST_GAP = 2
 const BURST_MARGIN = 3
 // A present call this long is worth naming next to a freeze.
 const SLOW_PRESENT_US = 1000
+// When this many threads wait this long for wineserver at once, it stopped answering.
+const STALL_THREADS = 3
+const STALL_WAIT_US = 10000
 // The longest list of loading screens a report shows.
 const MOST_LOADS = 30
 const COLUMNS = ['time', 'game_cpu', 'wineserver_cpu', 'other_wine_cpu', 'threads', 'top_threads',
@@ -435,6 +440,85 @@ function softwareFacts(version, runtime, gameFolder, settingsFile, rows) {
   return lines
 }
 
+function milliseconds(microseconds) {
+  return `${(microseconds / 1000).toFixed(microseconds < 10000 ? 1 : 0)} ms`
+}
+
+// How many of the given calls there were, the longest, and the names that came most often.
+function callSummary(calls, limit) {
+  if (!calls.length) return 'none'
+  const byName = {}
+  for (const call of calls) byName[call.name] = (byName[call.name] || 0) + 1
+  const names = Object.entries(byName).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+  return `${calls.length} over ${limit}, longest ${milliseconds(Math.max(...calls.map(call => call.us)))}: ` +
+    names.slice(0, 4).map(([name, count]) => `${name} ${count}`).join(', ') + (names.length > 4 ? ', and more' : '')
+}
+
+// What the game's threads waited for, from slowcalls.tsv (patches/wine/0011): wineserver requests
+// and calls for the Mac's main thread over 1 ms, and waits of the game's main thread over 40 ms.
+function waitFacts(logs, runtime, pids, found) {
+  const lines = ['', 'What the game waited for, while playing']
+  const requests = readText(`${runtime}/share/tm2020/server-requests.txt`).split('\n')
+  const mainThreads = {}
+  const calls = []
+  for (const line of readText(`${logs}/slowcalls.tsv`).split('\n')) {
+    const fields = line.split('\t')
+    if (fields.length !== 6 || !pids.includes(fields[0])) continue
+    if (fields[3] === 'main') {
+      mainThreads[fields[0]] = fields[2]
+      continue
+    }
+    const end = Number(fields[1])
+    const us = Number(fields[5])
+    if (!isFinite(end) || !(us >= 0)) continue
+    const name = fields[3] === 'server' ? plain(requests[Number(fields[4])], /^[a-z0-9_]{1,40}$/) ||
+      `request ${plain(fields[4], /^\d{1,4}$/)}` :
+      fields[3] === 'wait' ? plain(fields[4], /^(object|object-timeout|lock|lock-timeout|sleep)$/) :
+      fields[3] === 'macos' ? plain(fields[4], /^[-+[\]\w: ]{1,80}$/) : ''
+    if (name) calls.push({pid: fields[0], thread: fields[2], kind: fields[3], name, us, start: end - us / 1e6, end})
+  }
+  if (!Object.keys(mainThreads).length) return [...lines, '  Not recorded. The runtime of this report does not record it.']
+  const isMain = call => call.thread === mainThreads[call.pid]
+  // Before its first frame, the game is starting.
+  const loading = found.loading || []
+  const inPlay = calls.filter(call => call.end >= found.start &&
+    !loading.some(window => window.from <= call.end && call.end <= window.to))
+  const server = inPlay.filter(call => call.kind === 'server')
+  lines.push(`  wineserver, main thread        ${callSummary(server.filter(isMain), '1 ms')}`)
+  lines.push(`  wineserver, other threads      ${callSummary(server.filter(call => !isMain(call)), '1 ms')}`)
+  lines.push(`  Mac main thread                ${callSummary(inPlay.filter(call => call.kind === 'macos'), '1 ms')}`)
+  lines.push(`  Main thread waiting            ${callSummary(inPlay.filter(call => call.kind === 'wait'), '40 ms')}`)
+  // Requests that all end within a few ms of each other after a long wait were queued behind the same pause.
+  const stalls = []
+  for (const call of server.filter(call => call.us >= STALL_WAIT_US).sort((a, b) => a.end - b.end)) {
+    const last = stalls[stalls.length - 1]
+    if (last && call.end - last.end <= 0.005) {
+      last.threads.add(call.thread)
+      last.us = Math.max(last.us, call.us)
+    } else {
+      stalls.push({end: call.end, us: call.us, threads: new Set([call.thread])})
+    }
+  }
+  const stopped = stalls.filter(stall => stall.threads.size >= STALL_THREADS)
+  lines.push(`  wineserver stopped answering   ${stopped.length ? `${stopped.length}: ` + stopped.slice(0, 10).map(stall =>
+    `${clock(stall.end - found.start)} for ${milliseconds(stall.us)}`).join(', ') + (stopped.length > 10 ? ', and more' : '') : 'never'}`)
+  const inLoading = calls.length - inPlay.length
+  lines.push(`  Starting and loading screens   ${inLoading ? `${inLoading}, longest ${milliseconds(Math.max(...calls
+    .filter(call => !inPlay.includes(call)).map(call => call.us)))}` : 'none'}`)
+  if (!(found.longest || []).length) return lines
+  // A call that overlaps a freeze may be why the game froze.
+  lines.push('', 'During the longest freezes')
+  for (const [at, frame, , wall] of found.longest) {
+    const during = calls.filter(call => call.start < wall && call.end > wall - frame / 1e6)
+      .sort((a, b) => b.us - a.us).slice(0, 3).map(call =>
+        call.kind === 'wait' ? `main thread waited ${milliseconds(call.us)} (${call.name})` :
+        call.kind === 'server' ? `wineserver ${call.name} ${milliseconds(call.us)}${isMain(call) ? ' on the main thread' : ''}` :
+        `Mac main thread ${milliseconds(call.us)} for ${call.name}`)
+    lines.push(`  ${`${clock(at)} ${(frame / 1000).toFixed(0)} ms`.padEnd(13)} ${during.length ? during.join(', ') : 'no call waited'}`)
+  }
+  return lines
+}
+
 // Counts the errors in connect.log since the run began. The lines themselves stay where they are.
 function errorFacts(logs, rows) {
   const path = `${logs}/connect.log`
@@ -481,7 +565,8 @@ function numbers(rows, key) {
   return rows.map(row => row[key]).filter(value => /^\d+(\.\d+)?$/.test(value || '')).map(Number)
 }
 
-function frameFacts(times, rows) {
+// Also hands the loading screens and freezes it found to found, for waitFacts.
+function frameFacts(times, rows, found = {}) {
   const lines = []
   const count = times.wall.length
   const start = Math.min(times.first, times.wall[0])
@@ -503,8 +588,11 @@ function frameFacts(times, rows) {
     if (times.frame[i] > FREEZE_US) bucket.frozen++
     if (load) continue
     steady.push(times.frame[i])
-    if (times.frame[i] > FREEZE_US) freezes.push([times.wall[i] - start, times.frame[i], times.present[i]])
+    if (times.frame[i] > FREEZE_US) freezes.push([times.wall[i] - start, times.frame[i], times.present[i], times.wall[i]])
   }
+  found.start = start
+  found.loading = loading
+  found.longest = freezes.slice().sort((a, b) => b[1] - a[1]).slice(0, 8)
   const minutes = (times.wall[count - 1] - start) / 60
   const sorted = sortedNumbers(whole)
   const presents = sortedNumbers(times.present)
@@ -520,8 +608,7 @@ function frameFacts(times, rows) {
   lines.push(`  Freezes over 50 ms       ${freezes.length} outside loading screens` +
     (minutes >= 1 ? `, ${(freezes.length / minutes).toFixed(1)} per minute` : ''))
   if (freezes.length) {
-    const longest = freezes.slice().sort((a, b) => b[1] - a[1]).slice(0, 8)
-    lines.push(`  Longest freezes          ${longest.map(([at, frame, present]) => `${clock(at)} ${(frame / 1000).toFixed(0)} ms` +
+    lines.push(`  Longest freezes          ${found.longest.map(([at, frame, present]) => `${clock(at)} ${(frame / 1000).toFixed(0)} ms` +
       (present >= SLOW_PRESENT_US ? ` (${(present / 1000).toFixed(0)} in present)` : '')).join(', ')}`)
   }
   // The step that starts the game started first.
@@ -604,12 +691,14 @@ function report(logs, version, runtime, gameFolder, settingsFile) {
   lines.push('', 'Mac', ...macFacts(rows))
   lines.push('', 'Software', ...softwareFacts(version, runtime, gameFolder, settingsFile, rows))
   lines.push('', 'Frame rate')
+  const found = {}
   if (times.wall.length) {
-    lines.push(...frameFacts(times, rows))
+    lines.push(...frameFacts(times, rows, found))
   } else {
     lines.push('  No frame times were recorded. Was the game started from Trackmania 2020 Diagnostics?')
   }
   if (rows.length) lines.push(...usageFacts(rows))
+  if (pids.length && times.wall.length) lines.push(...waitFacts(logs, runtime, pids, found))
   lines.push(...errorFacts(logs, rows))
   return lines.join('\n')
 }

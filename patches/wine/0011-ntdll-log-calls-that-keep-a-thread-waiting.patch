@@ -1,0 +1,294 @@
+Subject: ntdll, winemac: Log calls that keep a thread waiting when TM2020_SLOWCALL_LOG is set.
+
+The diagnostics report shows when the game froze, but not what it waited for.
+When TM2020_SLOWCALL_LOG points to a file, each Wine process adds a line for:
+
+  - a wineserver request that took longer than TM2020_SLOWCALL_US (1000 by
+    default): the server was busy with other programs or not running;
+  - a wait of the process's main thread that took longer than
+    TM2020_SLOWWAIT_US (40000 by default): on an object through wineserver,
+    on a lock or condition variable, or a sleep;
+  - a call that waited longer than TM2020_SLOWCALL_US for the Mac's main
+    thread in winemac.drv, such as GetCursorPos with a mouse that hasn't moved.
+
+  pid <tab> wall_time_s <tab> thread_id <tab> kind <tab> name <tab> us
+
+kind is server (name: the request's number), wait (object, object-timeout,
+lock, lock-timeout or sleep), macos (name: the function that called) or main,
+a line each process writes at start that names its main thread.
+
+Without the variable, a server request makes one extra function call that
+returns at once. With it, two clock reads per request.
+
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -42,6 +42,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <sys/types.h>
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+@@ -53,6 +54,7 @@
+ # include <sys/prctl.h>
+ #endif
+ #include <sys/stat.h>
++#include <sys/time.h>
+ #ifdef HAVE_SYS_SYSCALL_H
+ # include <sys/syscall.h>
+ #endif
+@@ -106,6 +108,77 @@
+ pthread_mutex_t fd_cache_mutex = PTHREAD_MUTEX_INITIALIZER;
+ 
+ /* atomically exchange a 64-bit value */
++/* TM2020_SLOWCALL_LOG names a file to which each Wine process adds a line for each call that kept
++ * one of its threads waiting: a wineserver request that took longer than TM2020_SLOWCALL_US
++ * microseconds (1000 by default), a wait of the main thread that took longer than
++ * TM2020_SLOWWAIT_US (40000 by default), and, from winemac.drv, a call that waited longer than
++ * TM2020_SLOWCALL_US for the Mac's main thread:
++ *
++ *   pid <tab> wall time in s <tab> Windows thread id <tab> kind <tab> name <tab> microseconds
++ *
++ * kind is server, with the request's number as its name, wait, with object, object-timeout, lock,
++ * lock-timeout or sleep, or macos, with the function that called. When a process starts, its
++ * main thread adds a line of kind main. Without TM2020_SLOWCALL_LOG nothing is timed. */
++static int slow_call_fd = -1;
++static ULONGLONG slow_call_ns = 1000000, slow_wait_ns = 40000000;
++static DWORD slow_call_main_thread;
++
++static inline ULONGLONG slow_call_now(void)
++{
++    struct timespec now;
++
++    clock_gettime( CLOCK_MONOTONIC, &now );
++    return now.tv_sec * (ULONGLONG)1000000000 + now.tv_nsec;
++}
++
++/* The time to give ntdll_note_slow_call(), or 0 if nothing is timed. */
++DECLSPEC_EXPORT ULONGLONG ntdll_slow_call_clock(void)
++{
++    return slow_call_fd < 0 ? 0 : slow_call_now();
++}
++
++/* The same, for a wait, which is timed on the main thread only. */
++ULONGLONG slow_wait_clock(void)
++{
++    if (slow_call_fd < 0 || GetCurrentThreadId() != slow_call_main_thread) return 0;
++    return slow_call_now();
++}
++
++static void write_slow_call( const char *kind, const char *name, ULONGLONG took )
++{
++    char line[192];
++    struct timeval now;
++    int len, saved_errno = errno;
++
++    gettimeofday( &now, NULL );
++    len = snprintf( line, sizeof(line), "%d\t%lld.%03d\t%u\t%s\t%s\t%llu\n", (int)getpid(), (long long)now.tv_sec,
++                    (int)(now.tv_usec / 1000), (unsigned int)GetCurrentThreadId(), kind, name, took / 1000 );
++    if (len > 0 && len < sizeof(line)) write( slow_call_fd, line, len );
++    errno = saved_errno;
++}
++
++/* Adds a line for a call that began at start, if it took long enough. */
++DECLSPEC_EXPORT void ntdll_note_slow_call( const char *kind, const char *name, ULONGLONG start )
++{
++    ULONGLONG took;
++
++    if (!start || slow_call_fd < 0) return;
++    took = slow_call_now() - start;
++    if (took >= (strcmp( kind, "wait" ) ? slow_call_ns : slow_wait_ns)) write_slow_call( kind, name, took );
++}
++
++static void init_slow_calls(void)
++{
++    const char *path = getenv( "TM2020_SLOWCALL_LOG" ), *value;
++
++    if (!path || !*path) return;
++    if ((value = getenv( "TM2020_SLOWCALL_US" )) && *value) slow_call_ns = strtoull( value, NULL, 10 ) * 1000;
++    if ((value = getenv( "TM2020_SLOWWAIT_US" )) && *value) slow_wait_ns = strtoull( value, NULL, 10 ) * 1000;
++    slow_call_main_thread = GetCurrentThreadId();
++    slow_call_fd = open( path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644 );
++    if (slow_call_fd >= 0) write_slow_call( "main", "-", 0 );
++}
++
+ static inline LONG64 interlocked_xchg64( LONG64 *dest, LONG64 val )
+ {
+ #ifdef _WIN64
+@@ -286,10 +359,21 @@
+ {
+     struct thread_data *data = get_thread_data();
+     struct __server_request_info * const req = req_ptr;
++    ULONGLONG start = ntdll_slow_call_clock();
++    /* the reply takes the request's place */
++    int request = req->u.req.request_header.req;
+     unsigned int ret;
+ 
+     if ((ret = send_request( data->request_fd, req ))) return ret;
+-    return wait_reply( data->reply_fd, req );
++    ret = wait_reply( data->reply_fd, req );
++    if (start)
++    {
++        char name[16];
++
++        snprintf( name, sizeof(name), "%d", request );
++        ntdll_note_slow_call( "server", name, start );
++    }
++    return ret;
+ }
+ 
+ 
+@@ -798,6 +882,7 @@
+     timeout_t abs_timeout = timeout ? timeout->QuadPart : TIMEOUT_INFINITE;
+     unsigned int ret;
+     struct user_apc apc;
++    ULONGLONG start = slow_wait_clock();
+ 
+     if (abs_timeout < 0)
+     {
+@@ -808,6 +893,7 @@
+     }
+ 
+     ret = server_select( select_op, size, flags, abs_timeout, NULL, &apc );
++    if (start) ntdll_note_slow_call( "wait", ret == STATUS_TIMEOUT ? "object-timeout" : "object", start );
+     if (ret == STATUS_USER_APC) return invoke_user_apc( NULL, &apc, ret );
+ 
+     /* A test on Windows 2000 shows that Windows always yields during
+@@ -1753,6 +1839,7 @@
+     if (!get_device_info( initial_cwd, &info ) && (info.Characteristics & FILE_REMOVABLE_MEDIA))
+         chdir( "/" );
+     close( initial_cwd );
++    init_slow_calls();
+ 
+ #ifdef __APPLE__
+     send_server_task_port();
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2417,7 +2417,7 @@
+ /******************************************************************
+  *		NtDelayExecution (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
++static NTSTATUS delay_execution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     unsigned int status = STATUS_SUCCESS;
+ 
+@@ -2494,7 +2494,17 @@
+     return STATUS_SUCCESS;
+ }
+ 
++NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    /* server_wait() times the alertable ones */
++    ULONGLONG start = alertable ? 0 : slow_wait_clock();
++    NTSTATUS status = delay_execution( alertable, timeout );
+ 
++    if (start) ntdll_note_slow_call( "wait", "sleep", start );
++    return status;
++}
++
++
+ /******************************************************************************
+  *              NtQueryPerformanceCounter (NTDLL.@)
+  */
+@@ -3650,7 +3660,7 @@
+ /***********************************************************************
+  *             NtWaitForAlertByThreadId (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
++static NTSTATUS wait_for_alert_by_thread_id( const void *address, const LARGE_INTEGER *timeout )
+ {
+     union tid_alert_entry *entry = get_tid_alert_entry( ULongToHandle(get_thread_data()->tid) );
+ 
+@@ -3737,6 +3747,16 @@
+         return status;
+     }
+ #endif
++}
++
++/* Locks, condition variables and WaitOnAddress wait here. */
++NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
++{
++    ULONGLONG start = slow_wait_clock();
++    NTSTATUS status = wait_for_alert_by_thread_id( address, timeout );
++
++    if (start) ntdll_note_slow_call( "wait", status == STATUS_TIMEOUT ? "lock-timeout" : "lock", start );
++    return status;
+ }
+ 
+ 
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -244,6 +244,9 @@
+ extern void start_server( BOOL debug );
+ 
+ extern unsigned int server_call_unlocked( void *req_ptr );
++extern DECLSPEC_EXPORT ULONGLONG ntdll_slow_call_clock(void);
++extern ULONGLONG slow_wait_clock(void);
++extern DECLSPEC_EXPORT void ntdll_note_slow_call( const char *kind, const char *name, ULONGLONG start );
+ extern void server_enter_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
+ extern void server_leave_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
+ extern unsigned int server_select( const union select_op *select_op, data_size_t size, UINT flags,
+diff --git a/dlls/winemac.drv/cocoa_event.h b/dlls/winemac.drv/cocoa_event.h
+--- a/dlls/winemac.drv/cocoa_event.h
++++ b/dlls/winemac.drv/cocoa_event.h
+@@ -62,7 +62,11 @@
+ 
+ @end
+ 
+-void OnMainThread(dispatch_block_t block);
++typedef void (*OnMainThreadFunc)(dispatch_block_t block);
++OnMainThreadFunc OnMainThreadNamed(const char *caller);
++/* Names the caller for TM2020_SLOWCALL_LOG, see dlls/ntdll/unix/server.c. A macro with arguments
++ * would break blocks that hold a #pragma. */
++#define OnMainThread OnMainThreadNamed(__func__)
+ 
+ macdrv_event* macdrv_create_event(int type, WineWindow* window);
+ macdrv_event* macdrv_retain_event(macdrv_event *event);
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -480,12 +480,36 @@
+     }
+ 
+ 
++/* From ntdll.so, which times calls that wait for TM2020_SLOWCALL_LOG. */
++extern unsigned long long ntdll_slow_call_clock(void);
++extern void ntdll_note_slow_call(const char *kind, const char *name, unsigned long long start);
++
++static __thread const char *main_thread_caller;
++
++static void on_main_thread(dispatch_block_t block);
++
++static void on_main_thread_timed(dispatch_block_t block)
++{
++    /* the block can call OnMainThread again */
++    const char *caller = main_thread_caller;
++    unsigned long long start = ntdll_slow_call_clock();
++
++    on_main_thread(block);
++    if (start) ntdll_note_slow_call("macos", caller, start);
++}
++
+ /***********************************************************************
+- *              OnMainThread
++ *              OnMainThreadNamed
+  *
+- * Run a block on the main thread synchronously.
++ * The function that runs a block on the main thread synchronously.
+  */
+-void OnMainThread(dispatch_block_t block)
++OnMainThreadFunc OnMainThreadNamed(const char *caller)
++{
++    main_thread_caller = caller;
++    return on_main_thread_timed;
++}
++
++static void on_main_thread(dispatch_block_t block)
+ {
+ @autoreleasepool
+ {
