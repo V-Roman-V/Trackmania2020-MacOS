@@ -6,6 +6,8 @@
 #include <wchar.h>
 
 #define POLL_MS 1000
+#define POLL_GAME_MS 2000
+#define MAX_WINDOWS 16
 /* Connect restarts itself after an update, so its going away is not the end. */
 #define POLLS_WITHOUT_CONNECT 120
 
@@ -33,10 +35,11 @@ static DWORD find_process(const WCHAR *name)
 struct search
 {
     DWORD connect;
-    HWND window;
+    HWND windows[MAX_WINDOWS];
+    int count;
 };
 
-static BOOL CALLBACK check_window(HWND window, LPARAM param)
+static BOOL CALLBACK minimize_windows(HWND window, LPARAM param)
 {
     struct search *search = (struct search *)param;
     WCHAR name[32];
@@ -46,29 +49,45 @@ static BOOL CALLBACK check_window(HWND window, LPARAM param)
     if (pid == search->connect && IsWindowVisible(window) && !IsIconic(window)
         && GetClassNameW(window, name, ARRAYSIZE(name)) && !wcscmp(name, L"Chrome_WidgetWin_1"))
     {
-        search->window = window;
-        return FALSE;
+        int i, seen = 0;
+
+        ShowWindow(window, SW_SHOWMINNOACTIVE);
+        for (i = 0; i < search->count; i++)
+        {
+            if (search->windows[i] == window)
+            {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen && search->count < MAX_WINDOWS)
+            search->windows[search->count++] = window;
     }
     return TRUE;
 }
 
 static void rest_during_game(DWORD game, HANDLE connect_process, DWORD connect)
 {
-    struct search search = {connect, NULL};
+    struct search search = {.connect = connect};
     HANDLE game_process = OpenProcess(SYNCHRONIZE, FALSE, game);
     HANDLE ends[2] = {game_process, connect_process};
+    int i;
 
     if (!game_process)
         return;
-    /* This doesn't activate anything, so it can't take focus from the game. If the window is
-     * already minimized there is nothing to do now or to bring back later. */
-    EnumWindows(check_window, (LPARAM)&search);
-    if (search.window)
-        ShowWindow(search.window, SW_SHOWMINNOACTIVE);
-    WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, INFINITE);
+    /* This doesn't activate anything, so it can't take focus from the game. Keep checking
+     * while the game runs in case Connect opens or restores a window during play. */
+    do
+    {
+        EnumWindows(minimize_windows, (LPARAM)&search);
+    }
+    while (WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, POLL_GAME_MS) == WAIT_TIMEOUT);
     CloseHandle(game_process);
-    if (search.window && IsWindow(search.window) && IsIconic(search.window))
-        ShowWindow(search.window, SW_RESTORE);
+    for (i = 0; i < search.count; i++)
+    {
+        if (IsWindow(search.windows[i]) && IsIconic(search.windows[i]))
+            ShowWindow(search.windows[i], SW_RESTORE);
+    }
 }
 
 int main(void)
