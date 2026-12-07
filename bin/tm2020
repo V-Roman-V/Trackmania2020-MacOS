@@ -30,6 +30,9 @@ export DXVK_CONFIG_FILE="${DXVK_CONFIG_FILE:-Z:${DXVK_CONF//\//\\}}"
 export DXVK_LOG_LEVEL="${DXVK_LOG_LEVEL:-warn}"
 export DXVK_LOG_PATH="${DXVK_LOG_PATH:-none}"
 export DXVK_STATE_CACHE_PATH="${DXVK_STATE_CACHE_PATH:-Z:${TM2020_ROOT//\//\\}\\dxvk-cache}"
+# DXVK translates D3D11 shaders without SPIR-V fast-math flags, so MoltenVK's default
+# (on-demand) compiles every Metal shader with strict/slow math. 1 = MVK_CONFIG_FAST_MATH_ALWAYS.
+export MVK_CONFIG_FAST_MATH_ENABLED="${MVK_CONFIG_FAST_MATH_ENABLED:-1}"
 
 readonly INSTALLER_URL="https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe"
 # Ubisoft's copy of Trackmania's icon, which Connect shows for the game. Its PNG is the same, byte
@@ -211,6 +214,7 @@ configure_dxvk_memory() {
     {
       cat "$DXVK_CONF"
       printf '\n# Added automatically on 8 GB Macs to reduce wired GPU memory and swap pressure.\n'
+      printf '[Trackmania.exe]\n'
       printf 'dxgi.maxDeviceMemory = 2048\n'
       printf 'dxvk.numCompilerThreads = 2\n'
     } >"$conf"
