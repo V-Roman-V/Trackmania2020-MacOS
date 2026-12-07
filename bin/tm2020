@@ -19,6 +19,7 @@ fi
 : "${TM2020_DIAGNOSTICS_APP:=${TM2020_APP%/*}/Trackmania 2020 Diagnostics.app}"
 
 readonly DXVK_CONF="${PROJECT}/config/dxvk.conf"
+readonly USER_DXVK_CONFIG_FILE="${DXVK_CONFIG_FILE:-}"
 
 export WINEPREFIX="${TM2020_ROOT}/prefix"
 export WINEDEBUG="${WINEDEBUG:-fixme-all}"
@@ -198,6 +199,25 @@ prepare_dock_bundles() {
   export WINE_APP_BUNDLES="$DOCK_BUNDLES"
 }
 
+# On 8 GB Apple Silicon Macs, unified memory is shared with macOS and Ubisoft Connect.
+# Cap the device memory DXVK reports to Trackmania and limit background shader compiler
+# threads so Metal allocates less wired memory and macOS swaps less.
+configure_dxvk_memory() {
+  local mem conf="${TM2020_ROOT}/dxvk-8gb.conf"
+  test -z "$USER_DXVK_CONFIG_FILE" || return 0
+  mem="${TM2020_MEM_BYTES:-$(sysctl -n hw.memsize 2>/dev/null || echo 0)}"
+  if [[ "$mem" =~ ^[0-9]+$ ]] && test "$mem" -gt 0 && test "$mem" -le 8589934592; then
+    mkdir -p "$TM2020_ROOT"
+    {
+      cat "$DXVK_CONF"
+      printf '\n# Added automatically on 8 GB Macs to reduce wired GPU memory and swap pressure.\n'
+      printf 'dxgi.maxDeviceMemory = 2048\n'
+      printf 'dxvk.numCompilerThreads = 2\n'
+    } >"$conf"
+    export DXVK_CONFIG_FILE="Z:${conf//\//\\}"
+  fi
+}
+
 prepare_connect() {
   test -f "$CONNECT_UNIX" || install_connect
   use_software_compositing
@@ -206,6 +226,7 @@ prepare_connect() {
   use_dxvk UplayWebCore.exe x32 syswow64
   use_dxvk Trackmania.exe x64 system32
   prepare_dock_bundles
+  configure_dxvk_memory
   mkdir -p "$LOGS" "${TM2020_ROOT}/dxvk-cache"
 }
 
@@ -567,7 +588,7 @@ uninstall() {
   if test "${#apps[@]}" -gt 0; then rm -rf "${apps[@]}"; fi
   # Removing a folder never follows the prefix's links to your own folders.
   rm -rf "${TM2020_ROOT}/prefix" "${TM2020_ROOT}/dxvk-cache" "${TM2020_ROOT}/logs" \
-    "$OPENPLANET_STATE" "${TM2020_SUPPORT}/runtime" "${TM2020_SUPPORT}/launcher" "$TM2020_CACHE"
+    "${TM2020_ROOT}/dxvk-8gb.conf" "$OPENPLANET_STATE" "${TM2020_SUPPORT}/runtime" "${TM2020_SUPPORT}/launcher" "$TM2020_CACHE"
   rmdir "$TM2020_ROOT" "$TM2020_SUPPORT" 2>/dev/null || true
   echo 'Removed.'
 }

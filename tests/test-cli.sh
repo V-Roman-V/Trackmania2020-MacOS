@@ -174,6 +174,12 @@ grep -qF 'OpenplanetNext.exe /S /D=C:\Program Files (x86)\Ubisoft\Ubisoft Game L
   fail "default Trackmania folder fallback failed: $(tail -n 1 "${WORK}/wine.log")"
 mv "${WORK}/system.reg.saved" "${PREFIX}/system.reg"
 
+# On 8 GB Macs, prepare generates dxvk-8gb.conf with reduced device memory and compiler threads.
+rm -f "${TM2020_ROOT}/dxvk-8gb.conf"
+TM2020_MEM_BYTES=8589934592 expect_exit 0 "$TM2020" prepare
+grep -qF 'dxgi.maxDeviceMemory = 2048' "${TM2020_ROOT}/dxvk-8gb.conf" || fail 'missing 8 GB dxgi.maxDeviceMemory'
+grep -qF 'dxvk.numCompilerThreads = 2' "${TM2020_ROOT}/dxvk-8gb.conf" || fail 'missing 8 GB dxvk.numCompilerThreads'
+
 # A prefix folder without its registry is left from a first run that failed, so it is set up
 # again. A finished one is not.
 mkdir -p "$TM2020_CACHE"
