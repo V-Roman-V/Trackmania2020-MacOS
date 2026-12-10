@@ -75,6 +75,7 @@ The report is a text file you can read first. It holds your Mac's model, chip, m
 ## More
 
 - [About this project](docs/about.md): what works, tested Macs, frame rates, what it solves, questions, and thanks to the projects it builds on.
+- [Roadmap](docs/roadmap.md): what is being tested for the next release and planned improvements.
 - For developers: [development notes](docs/development.md), [building](docs/building.md), [runtime and patches](docs/runtime.md) and [contributing](.github/CONTRIBUTING.md).
 
 ## License
