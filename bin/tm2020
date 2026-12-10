@@ -241,9 +241,19 @@ start_helper() {
   fi
 }
 
-# Connect records where it installed the game.
+# Locate Trackmania's Windows folder: TM2020_GAME_DIR override, Ubisoft Connect's registry
+# entry, or the default Ubisoft Connect / Steam install folders inside the prefix.
 game_dir() {
   local dir
+  if test -n "${TM2020_GAME_DIR:-}"; then
+    dir="${TM2020_GAME_DIR//\\//}"
+    case "$dir" in
+      "${WINEPREFIX}/drive_c/"*) dir="C:/${dir#"${WINEPREFIX}/drive_c/"}" ;;
+      /*) dir="Z:${dir}" ;;
+    esac
+    printf '%s' "$dir"
+    return
+  fi
   dir="$(awk '
     BEGIN { inside = 0 }
     /^\[/ { inside = (tolower($0) ~ /^\[software\\\\wow6432node\\\\ubisoft\\\\launcher\\\\installs\\\\5595\]/) }
@@ -257,6 +267,9 @@ game_dir() {
   ' "${WINEPREFIX}/system.reg" 2>/dev/null || true)"
   if test -z "$dir" && test -f "${WINEPREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania/Trackmania.exe"; then
     dir='C:/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Trackmania/'
+  fi
+  if test -z "$dir" && test -f "${WINEPREFIX}/drive_c/Program Files (x86)/Steam/steamapps/common/Trackmania/Trackmania.exe"; then
+    dir='C:/Program Files (x86)/Steam/steamapps/common/Trackmania/'
   fi
   printf '%s' "$dir"
 }
@@ -398,7 +411,7 @@ record_openplanet_state() {
 install_openplanet() {
   local dir folder installer="${1:-}" version=''
   dir="$(game_dir)"
-  test -n "$dir" || fail 'Install Trackmania in Ubisoft Connect first.'
+  test -n "$dir" || fail 'Install Trackmania in Ubisoft Connect or Steam first, or set TM2020_GAME_DIR.'
   require_closed 'run this again'
   folder="$(game_folder)"
   if test -z "$installer"; then

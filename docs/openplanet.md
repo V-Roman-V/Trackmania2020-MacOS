@@ -12,4 +12,5 @@
   ```
 
   Or pass a downloaded installer file (`openplanet ~/Downloads/OpenplanetNext_*.exe`).
+- **Steam or custom install folder:** The launcher checks Ubisoft Connect's install folder and Steam's default folder (`drive_c/Program Files (x86)/Steam/steamapps/common/Trackmania`) automatically. If Trackmania is installed elsewhere, set `TM2020_GAME_DIR` to its folder (Mac or Windows path).
 - **Opting out:** To disable automatic Openplanet installation and updates, create an empty file `~/Games/TM2020/openplanet.disabled` (or launch with `TM2020_NO_OPENPLANET=1`).

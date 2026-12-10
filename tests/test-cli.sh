@@ -113,7 +113,7 @@ grep -qF 'UbisoftConnect.exe' "${WORK}/wine.log" || fail 'start did not start Co
 expect_exit 2 "$TM2020" openplanet "${WORK}/missing.exe"
 touch "${WORK}/OpenplanetNext.exe"
 expect_exit 1 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
-expect_output 'Install Trackmania in Ubisoft Connect first'
+expect_output 'Install Trackmania in Ubisoft Connect or Steam first'
 cat >>"${PREFIX}/system.reg" <<'REG'
 [Software\\Wow6432Node\\Ubisoft\\Launcher\\Installs\\5595] 1793599005
 #time=1dd6a8ef10d5f38
@@ -172,6 +172,21 @@ printf 'game' >"${PREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launc
 expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
 grep -qF 'OpenplanetNext.exe /S /D=C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Trackmania' "${WORK}/wine.log" ||
   fail "default Trackmania folder fallback failed: $(tail -n 1 "${WORK}/wine.log")"
+
+# Fallback to Steam's default folder inside the prefix.
+rm -rf "${PREFIX}/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games"
+mkdir -p "${PREFIX}/drive_c/Program Files (x86)/Steam/steamapps/common/Trackmania"
+printf 'game' >"${PREFIX}/drive_c/Program Files (x86)/Steam/steamapps/common/Trackmania/Trackmania.exe"
+: >"${WORK}/wine.log"
+expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
+grep -qF 'OpenplanetNext.exe /S /D=C:\Program Files (x86)\Steam\steamapps\common\Trackmania' "${WORK}/wine.log" ||
+  fail "Steam Trackmania folder fallback failed: $(tail -n 1 "${WORK}/wine.log")"
+
+# Manual TM2020_GAME_DIR override (Unix path inside drive_c).
+: >"${WORK}/wine.log"
+TM2020_GAME_DIR="${PREFIX}/drive_c/Custom/Trackmania" expect_exit 0 "$TM2020" openplanet "${WORK}/OpenplanetNext.exe"
+grep -qF 'OpenplanetNext.exe /S /D=C:\Custom\Trackmania' "${WORK}/wine.log" ||
+  fail "TM2020_GAME_DIR override failed: $(tail -n 1 "${WORK}/wine.log")"
 mv "${WORK}/system.reg.saved" "${PREFIX}/system.reg"
 
 # On 8 GB Macs, prepare generates dxvk-8gb.conf with reduced device memory and compiler threads.
