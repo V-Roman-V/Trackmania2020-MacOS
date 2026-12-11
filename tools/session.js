@@ -31,6 +31,8 @@ const app = Application.currentApplication()
 app.includeStandardAdditions = true
 
 const GAME = 'Trackmania.exe'
+// Connect's own processes: the one the launcher starts, and the one it hands over to.
+const CONNECT = /(^|[\\/])(UbisoftConnect|upc)\.exe(\s|$)/i
 const INTERVAL = Number(env('TM2020_SAMPLE_SECONDS')) || 2
 // Sessions recorded before session.tsv named the game's process keep the frames from this many
 // intervals around their samples. The game starts drawing within one, and stops within one.
@@ -126,10 +128,10 @@ function seconds(text) {
   return rest.split(':').reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86400
 }
 
-// Maps each pid to its kind, CPU seconds, megabytes and the second it started, for the game,
-// wineserver and the other Windows programs. Windows programs show their Windows path as their
-// command. wineserver is known by its name, since a command that only mentions it, like a grep or
-// an editor, is no part of Wine.
+// Maps each pid to its kind, CPU seconds, megabytes, the second it started and whether it is
+// Connect, for the game, wineserver and the other Windows programs. Windows programs show their
+// Windows path as their command. wineserver is known by its name, since a command that only
+// mentions it, like a grep or an editor, is no part of Wine.
 function wineProcesses() {
   const found = {}
   const servers = sh('/usr/bin/pgrep -x wineserver').split('\n').filter(Boolean)
@@ -143,7 +145,7 @@ function wineProcesses() {
     else if (/^[A-Za-z]:[\\/]/.test(command)) kind = command.includes(GAME) ? 'game' : 'other'
     else continue
     found[match[1]] = {kind, cpu: seconds(match[2]), megabytes: Math.floor(Number(match[3]) / 1024),
-      started: Math.round(now - seconds(match[4]))}
+      started: Math.round(now - seconds(match[4])), connect: CONNECT.test(command)}
   }
   return found
 }
@@ -201,6 +203,7 @@ function monitor(path, shaderCache = '') {
   const connectLog = path.replace(/[^/]*$/, 'connect.log')
   const gamePids = []
   let seen = false
+  let connectSeen = false
   let ended = 'quit'
   let previous = {}
   let previousTime = Date.now() / 1000
@@ -213,7 +216,11 @@ function monitor(path, shaderCache = '') {
     const processes = wineProcesses()
     const pids = Object.keys(processes)
     const game = pids.filter(pid => processes[pid].kind === 'game')
-    if (!pids.length) break
+    const connect = pids.some(pid => processes[pid].connect)
+    connectSeen = connectSeen || connect
+    // The recording ends with Connect, once the game has gone too. Connect's helper and the rest of
+    // Wine stay for two minutes after it, and Connect started again in that time is a new recording.
+    if (!pids.length || (connectSeen && !connect && !game.length)) break
     if (!game.length && seen) {
       if (drewFrames(frames, gamePids)) {
         ended = 'closed'

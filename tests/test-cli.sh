@@ -298,6 +298,23 @@ if ! pgrep -f 'Trackmania\.exe' >/dev/null; then
     test "$(monitor)" = none || fail 'a recording without the game did not say so'
     cmp -s "${WORK}/session.tsv" "${WORK}/last.tsv" || fail "a recording without the game replaced the last run's samples"
 
+    # Connect's helper and the rest of Wine stay for two minutes after Connect has gone, but the
+    # recording ends with Connect: at once without the game, and when the game ends if it is
+    # still running then. Otherwise starting Connect again in that time gave two recordings.
+    (exec -a 'C:\windows\system32\services.exe' /bin/sleep 15) &
+    services=$!
+    (exec -a 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe' /bin/sleep 1) &
+    started="$(milliseconds)"
+    ended="$(monitor)"
+    took=$(($(milliseconds) - started))
+    test "$ended" = none || fail "a recording in which Connect closed without the game ended with '${ended}'"
+    test "$took" -lt 2500 || fail "the recording went on for ${took} ms, after Connect had closed"
+    (exec -a 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe' /bin/sleep 1) &
+    read -r ended after < <(record_game)
+    test "$ended" = quit || fail "a run during which Connect closed ended with '${ended}'"
+    test "$after" -lt 1500 || fail "the run went on ${after} ms after the game had closed"
+    { kill "$services" && wait "$services"; } 2>/dev/null || true
+
     # Each run of the game gets a report and a window of its own, and the recording ends with
     # Connect. Starting the game and then the game itself is one run. The JavaScript runs for real
     # here, and the windows are written down.
