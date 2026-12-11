@@ -1,8 +1,9 @@
 /* Minimizes Ubisoft Connect's windows while the game runs, and brings them back afterwards.
  * Connect keeps redrawing behind the game, which costs more than a core here, and it stops
  * when its window is minimized. The game needs Connect running, so closing it is no option.
- * Connect can show a window again during play, so they are checked every few seconds. While
- * you use Connect, which puts one of its windows in front, its windows are left alone. */
+ * Connect can show a window again during play, so they are checked every few seconds, but only
+ * while the game is in front. When you switch away from the game, Wine hands the front to the
+ * desktop or to the app you switch to, so Connect stays as you leave it until you are back. */
 #include <windows.h>
 #include <tlhelp32.h>
 #include <wchar.h>
@@ -109,7 +110,7 @@ static void rest_during_game(DWORD game, HANDLE connect_process, DWORD connect)
             DWORD front = 0;
 
             GetWindowThreadProcessId(GetForegroundWindow(), &front);
-            if (front != connect)
+            if (front == game)
                 EnumWindows(minimize_windows, (LPARAM)&search);
         }
         while ((ended = WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, POLL_GAME_MS)) == WAIT_TIMEOUT);
