@@ -1,0 +1,35 @@
+Subject: util: Always pass display mode changes to Wine.
+
+The mode was only changed when the current one differed. While the game is not
+the active app, Wine on macOS keeps a mode change for when it becomes active and
+reports the old mode until then. When the game went fullscreen in that state and
+left it again, the desktop mode looked current, so it wasn't restored, and the
+kept fullscreen mode came back once the game was in front: the screen at
+1800x1169 with the game's window still the size of the desktop.
+
+Wine answers at once when the mode is already set, so let it decide every time.
+
+--- a/src/util/util_monitor.cpp
++++ b/src/util/util_monitor.cpp
+@@ -25,21 +25,6 @@
+       pMode->dmPelsWidth, "x", pMode->dmPelsHeight, "@",
+       pMode->dmDisplayFrequency));
+ 
+-    DEVMODEW curMode = { };
+-    curMode.dmSize = sizeof(curMode);
+-
+-    if (GetMonitorDisplayMode(hMonitor, ENUM_CURRENT_SETTINGS, &curMode)) {
+-      bool eq = curMode.dmPelsWidth  == pMode->dmPelsWidth
+-             && curMode.dmPelsHeight == pMode->dmPelsHeight
+-             && curMode.dmBitsPerPel == pMode->dmBitsPerPel;
+-
+-      if (pMode->dmFields & DM_DISPLAYFREQUENCY)
+-        eq &= curMode.dmDisplayFrequency == pMode->dmDisplayFrequency;
+-
+-      if (eq)
+-        return true;
+-    }
+-
+     LONG status = ::ChangeDisplaySettingsExW(monInfo.szDevice,
+       pMode, nullptr, CDS_FULLSCREEN, nullptr);
+ 
