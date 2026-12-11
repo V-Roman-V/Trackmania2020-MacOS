@@ -10,6 +10,12 @@
 #define POLL_MS 1000
 #define POLL_GAME_MS 2000
 #define MAX_WINDOWS 16
+/* The game is started by a short step that also runs as Trackmania.exe and ends about when the
+ * game itself starts. A Trackmania.exe that ends this soon may be followed by the game within
+ * the next few seconds, so Connect only comes back if none follows. */
+#define STEP_MS 30000
+#define FOLLOW_MS 5000
+#define FOLLOW_POLL_MS 250
 /* Connect restarts itself after an update, so its going away is not the end. */
 #define POLLS_WITHOUT_CONNECT 120
 
@@ -71,26 +77,45 @@ static BOOL CALLBACK minimize_windows(HWND window, LPARAM param)
     return TRUE;
 }
 
+static DWORD following_game(void)
+{
+    DWORD waited, game;
+
+    for (waited = 0; waited <= FOLLOW_MS; waited += FOLLOW_POLL_MS)
+    {
+        if ((game = find_process(L"Trackmania.exe")))
+            return game;
+        Sleep(FOLLOW_POLL_MS);
+    }
+    return 0;
+}
+
 static void rest_during_game(DWORD game, HANDLE connect_process, DWORD connect)
 {
     struct search search = {.connect = connect};
-    HANDLE game_process = OpenProcess(SYNCHRONIZE, FALSE, game);
-    HANDLE ends[2] = {game_process, connect_process};
     int i;
 
-    if (!game_process)
-        return;
-    /* This doesn't activate anything, so it can't take focus from the game. */
-    do
+    while (game)
     {
-        DWORD front = 0;
+        HANDLE game_process = OpenProcess(SYNCHRONIZE, FALSE, game);
+        HANDLE ends[2] = {game_process, connect_process};
+        DWORD started = GetTickCount(), ended;
 
-        GetWindowThreadProcessId(GetForegroundWindow(), &front);
-        if (front != connect)
-            EnumWindows(minimize_windows, (LPARAM)&search);
+        if (!game_process)
+            break;
+        /* This doesn't activate anything, so it can't take focus from the game. */
+        do
+        {
+            DWORD front = 0;
+
+            GetWindowThreadProcessId(GetForegroundWindow(), &front);
+            if (front != connect)
+                EnumWindows(minimize_windows, (LPARAM)&search);
+        }
+        while ((ended = WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, POLL_GAME_MS)) == WAIT_TIMEOUT);
+        CloseHandle(game_process);
+        game = ended == WAIT_OBJECT_0 && GetTickCount() - started < STEP_MS ? following_game() : 0;
     }
-    while (WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, POLL_GAME_MS) == WAIT_TIMEOUT);
-    CloseHandle(game_process);
     for (i = 0; i < search.count; i++)
     {
         if (IsWindow(search.windows[i]) && IsIconic(search.windows[i]))
