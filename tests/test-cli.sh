@@ -62,7 +62,7 @@ mkdir -p "${TM2020_RUNTIME}/bin" "${TM2020_RUNTIME}/lib/dxvk/x32" "${TM2020_RUNT
 touch "${TM2020_RUNTIME}/libexec/connect-idle.exe"
 cat >"${TM2020_RUNTIME}/bin/wine" <<SH
 #!/bin/sh
-printf '%s\n' "\$WINEDLLOVERRIDES \$*" >>"${WORK}/wine.log"
+printf '%s\n' "\$WINEDLLOVERRIDES dxvk-log=\$DXVK_LOG_LEVEL \$*" >>"${WORK}/wine.log"
 test -z "\$TM2020_FRAMETIME_LOG" || printf '%s\n' "\$TM2020_FRAMETIME_LOG \$TM2020_SLOWCALL_LOG \$*" >>"${WORK}/recorded.log"
 SH
 cp "${TM2020_RUNTIME}/bin/wine" "${TM2020_RUNTIME}/bin/wineserver"
@@ -108,6 +108,8 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2
 done
 grep -qF 'UbisoftConnect.exe' "${WORK}/wine.log" || fail 'start did not start Connect'
+grep -F 'UbisoftConnect.exe' "${WORK}/wine.log" | grep -qF 'dxvk-log=warn ' ||
+  fail "a start without a recording logged more of DXVK than warnings: $(cat "${WORK}/wine.log")"
 
 # Openplanet goes into the folder that Connect recorded for the game.
 expect_exit 2 "$TM2020" openplanet "${WORK}/missing.exe"
@@ -230,6 +232,18 @@ if grep -qF 'The report is' "${LOGS}/diagnostics.log"; then fail 'a report was w
 grep -qF "${LOGS}/frametimes.tsv ${LOGS}/slowcalls.tsv C:\\Program Files (x86)" "${WORK}/recorded.log" ||
   fail 'Connect was started without the frame time and slow call logs'
 test -f "${LOGS}/frametimes.tsv" || fail 'the frame time log was not made'
+# A recording has DXVK log the display modes it sets and restores, unless you chose a level.
+grep -F 'UbisoftConnect.exe' "${WORK}/wine.log" | tail -n 1 | grep -qF 'dxvk-log=info ' ||
+  fail "a recording started Connect without DXVK's display mode lines: $(tail -n 1 "${WORK}/wine.log")"
+: >"${WORK}/wine.log"
+DXVK_LOG_LEVEL=none PATH="${WORK}/stubs:${PATH}" expect_exit 0 "$TM2020" start --record
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  test "$(grep -c 'recording has ended' "${LOGS}/diagnostics.log")" -ge 2 && grep -qF 'UbisoftConnect.exe' "${WORK}/wine.log" &&
+    break
+  sleep 0.2
+done
+grep -F 'UbisoftConnect.exe' "${WORK}/wine.log" | grep -qF 'dxvk-log=none ' ||
+  fail "a recording replaced your own DXVK log level: $(cat "${WORK}/wine.log")"
 
 # The recorder samples while the game runs, and the run is over once a game that has drawn frames
 # has gone. A shell that calls itself Trackmania.exe stands in for the game, unless the real one is

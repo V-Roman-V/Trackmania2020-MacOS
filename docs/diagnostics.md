@@ -36,7 +36,7 @@ About 1% of one CPU core, none of it on the game's own threads: a look at the ru
 
 ## For developers
 
-From a checkout, `bin/tm2020 diag` starts Connect with a recording and waits until it closes, and `bin/tm2020 start --record` is what the Diagnostics app runs. `bin/tm2020 report` prints the report of the last recording again. `TM2020_TRACE=+channel` adds Wine debug channels to `connect.log` during a recording.
+From a checkout, `bin/tm2020 diag` starts Connect with a recording and waits until it closes, and `bin/tm2020 start --record` is what the Diagnostics app runs. `bin/tm2020 report` prints the report of the last recording again. `TM2020_TRACE=+channel` adds Wine debug channels to `connect.log` during a recording. A recording also logs DXVK at the `info` level, unless `DXVK_LOG_LEVEL` is set, so `connect.log` shows each display mode the game sets and restores.
 
 A recording leaves these files in `~/Games/TM2020/logs`:
 

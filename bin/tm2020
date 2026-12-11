@@ -20,6 +20,7 @@ fi
 
 readonly DXVK_CONF="${PROJECT}/config/dxvk.conf"
 readonly USER_DXVK_CONFIG_FILE="${DXVK_CONFIG_FILE:-}"
+readonly USER_DXVK_LOG_LEVEL="${DXVK_LOG_LEVEL:-}"
 
 export WINEPREFIX="${TM2020_ROOT}/prefix"
 export WINEDEBUG="${WINEDEBUG:-fixme-all}"
@@ -323,6 +324,9 @@ prepare_recording() {
   mkdir -p "$LOGS"
   export WINEDEBUG="fixme-all,+timestamp,+pid${TM2020_TRACE:+,${TM2020_TRACE}}"
   export TM2020_FRAMETIME_LOG="${LOGS}/frametimes.tsv" TM2020_SLOWCALL_LOG="${LOGS}/slowcalls.tsv"
+  # At this level DXVK logs each display mode it sets or restores, so connect.log shows whether
+  # leaving fullscreen put the desktop's mode back. A level of your own stays.
+  export DXVK_LOG_LEVEL="${USER_DXVK_LOG_LEVEL:-info}"
   : >"$TM2020_FRAMETIME_LOG"
   : >"$TM2020_SLOWCALL_LOG"
 }
