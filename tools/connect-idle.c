@@ -1,6 +1,8 @@
-/* Minimizes Ubisoft Connect's window while the game runs, and brings it back afterwards.
+/* Minimizes Ubisoft Connect's windows while the game runs, and brings them back afterwards.
  * Connect keeps redrawing behind the game, which costs more than a core here, and it stops
- * when its window is minimized. The game needs Connect running, so closing it is no option. */
+ * when its window is minimized. The game needs Connect running, so closing it is no option.
+ * Connect can show a window again during play, so they are checked every few seconds. While
+ * you use Connect, which puts one of its windows in front, its windows are left alone. */
 #include <windows.h>
 #include <tlhelp32.h>
 #include <wchar.h>
@@ -51,7 +53,6 @@ static BOOL CALLBACK minimize_windows(HWND window, LPARAM param)
     {
         int i, seen = 0;
 
-        ShowWindow(window, SW_SHOWMINNOACTIVE);
         for (i = 0; i < search->count; i++)
         {
             if (search->windows[i] == window)
@@ -60,7 +61,11 @@ static BOOL CALLBACK minimize_windows(HWND window, LPARAM param)
                 break;
             }
         }
-        if (!seen && search->count < MAX_WINDOWS)
+        /* Only a window that can be brought back afterwards is minimized. */
+        if (!seen && search->count >= MAX_WINDOWS)
+            return TRUE;
+        ShowWindow(window, SW_SHOWMINNOACTIVE);
+        if (!seen)
             search->windows[search->count++] = window;
     }
     return TRUE;
@@ -75,11 +80,14 @@ static void rest_during_game(DWORD game, HANDLE connect_process, DWORD connect)
 
     if (!game_process)
         return;
-    /* This doesn't activate anything, so it can't take focus from the game. Keep checking
-     * while the game runs in case Connect opens or restores a window during play. */
+    /* This doesn't activate anything, so it can't take focus from the game. */
     do
     {
-        EnumWindows(minimize_windows, (LPARAM)&search);
+        DWORD front = 0;
+
+        GetWindowThreadProcessId(GetForegroundWindow(), &front);
+        if (front != connect)
+            EnumWindows(minimize_windows, (LPARAM)&search);
     }
     while (WaitForMultipleObjects(ARRAYSIZE(ends), ends, FALSE, POLL_GAME_MS) == WAIT_TIMEOUT);
     CloseHandle(game_process);
