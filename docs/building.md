@@ -84,7 +84,7 @@ export WINEPREFIX="$PWD/prefix" WINEDLLOVERRIDES='dxgi,d3d11,d3dcompiler_47=n;ms
 | `idlecheck.exe` | Whether `WaitForInputIdle` still succeeds when a program signals its idle event only once, as Wine 0007 does, and what one look at the message queue costs |
 | `priocheck.exe` | Whether priority classes and thread priorities read back right with 64 threads running, and what a `SetPriorityClass` that changes nothing costs, for Wine 0008 |
 | `sockcheck.exe` | Non-blocking, overlapped and `WSAEventSelect` receives on UDP and TCP, including that reading data `FD_READ` announced doesn't announce it again, and what an empty non-blocking `recvfrom` costs, for Wine 0010. Every line has to say `ok` |
-| `slowcheck.exe` | Whether Wine 0011 logs the main thread's long sleeps, waits for events and locks, and leaves out short ones and other threads'. Run it with `TM2020_SLOWCALL_LOG="$PWD/slowcalls.tsv"`, then again with `TM2020_SLOWCALL_US=0` too, which logs every request and `GetCursorPos` waiting for the Mac's main thread. Every line has to say `ok` |
+| `slowcheck.exe` | Whether Wine 0011 logs the main thread's long sleeps, waits for events and locks, and leaves out short ones and other threads'. Run it with `TM2020_SLOWCALL_LOG="$PWD/slowcalls.tsv"`, then again with `TM2020_SLOWCALL_US=0` too, which logs every request and the keyboard layouts waiting for the Mac's main thread, and checks that `GetCursorPos` no longer waits for it, for Wine 0013. Every line has to say `ok` |
 
 To see what the game itself asks for, `bin/tm2020 connect` writes Wine's output to `~/Games/TM2020/logs/connect.log`. After a run, count `Failed to compile pipeline` and `Shader library compile failed` there. Both should be zero.
 

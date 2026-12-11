@@ -1,6 +1,6 @@
 /* Checks the slow-call log of Wine 0011: the waits of the main thread it has to name, the ones
- * it has to leave out, wineserver requests and calls that wait for the Mac's main thread.
- * Every line has to say ok. Also prints what a wineserver round trip costs. Run it twice, as
+ * it has to leave out, wineserver requests and calls that wait for the Mac's main thread, and
+ * that GetCursorPos no longer waits for it (Wine 0013). Every line has to say ok. Also prints what a wineserver round trip costs. Run it twice, as
  * a child process gets its thresholds from the Unix environment Wine started with:
  *   TM2020_SLOWCALL_LOG="$PWD/slowcalls.tsv" wine slowcheck.exe
  *   TM2020_SLOWCALL_LOG="$PWD/slowcalls.tsv" TM2020_SLOWCALL_US=0 wine slowcheck.exe */
@@ -89,7 +89,8 @@ static char *read_log( const char *path )
 }
 
 /* With TM2020_SLOWCALL_US=0, every request and every call that waits for the Mac's main thread
- * is logged. The cursor position comes from there while the mouse stays still. */
+ * is logged. The first look at the keyboard layouts reads macOS's input sources there. The
+ * cursor position, which came from there while the mouse stayed still, no longer does. */
 static int check_everything( const char *path )
 {
     HANDLE event = CreateEventW( NULL, TRUE, TRUE, NULL );
@@ -99,6 +100,7 @@ static int check_everything( const char *path )
     int failed = 0, i;
 
     for (i = 0; i < 10; i++) WaitForSingleObject( event, 0 );
+    GetKeyboardLayoutList( 0, NULL );
     for (i = 0; i < 3; i++)
     {
         GetCursorPos( &point );
@@ -106,7 +108,9 @@ static int check_everything( const char *path )
     }
     text = read_log( path );
     failed |= check( count_lines( text, me, "server", NULL, NULL ) >= 10, "every request is logged" );
-    failed |= check( count_lines( text, me, "macos", "cursor", NULL ) >= 1, "GetCursorPos waits for the Mac's main thread" );
+    failed |= check( count_lines( text, me, "macos", "input_source", NULL ) >= 1,
+                     "the keyboard layouts wait for the Mac's main thread" );
+    failed |= check( !count_lines( text, me, "macos", "cursor", NULL ), "GetCursorPos doesn't wait for it" );
     free( text );
     return failed;
 }
