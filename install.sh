@@ -72,6 +72,18 @@ install_rosetta() {
   softwareupdate --install-rosetta --agree-to-license
 }
 
+# A runtime folder that doesn't start, such as an empty one, is replaced. Anything else at that
+# path is left alone, in case TM2020_RUNTIME points somewhere it shouldn't.
+clear_runtime_folder() {
+  test -e "$TM2020_RUNTIME" || test -L "$TM2020_RUNTIME" || return 0
+  if test -d "$TM2020_RUNTIME" && ! test -L "$TM2020_RUNTIME" && { test -z "$(ls -A "$TM2020_RUNTIME")" ||
+    test -f "${TM2020_RUNTIME}/build-info.txt" || test -d "${TM2020_RUNTIME}/lib/wine"; }; then
+    rm -rf "$TM2020_RUNTIME"
+  else
+    fail "${TM2020_RUNTIME} is in the way and holds no runtime. Move it away, or set TM2020_RUNTIME to another folder."
+  fi
+}
+
 install_runtime() {
   local url="${REPO}/releases/download/v${VERSION}" archive="${TM2020_CACHE}/${ARCHIVE}"
   local partial="${TM2020_RUNTIME}.partial" expected
@@ -79,6 +91,7 @@ install_runtime() {
     echo "The runtime ${VERSION} is already installed."
     return
   fi
+  clear_runtime_folder
   step "Downloading the runtime ${VERSION}: Wine, DXVK and MoltenVK with this project's patches"
   mkdir -p "$TM2020_CACHE" "$(dirname "$TM2020_RUNTIME")"
   expected="$(download --silent --show-error "${url}/${ARCHIVE}.sha256" | awk '{print $1}')" ||
@@ -93,7 +106,6 @@ install_runtime() {
   mkdir -p "$partial"
   tar -xJf "$archive" -C "$partial" --strip-components 1
   "${partial}/bin/wine" --version >/dev/null || fail 'The downloaded runtime does not start.'
-  rm -rf "$TM2020_RUNTIME"
   mv "$partial" "$TM2020_RUNTIME"
   rm -f "$archive"
 }

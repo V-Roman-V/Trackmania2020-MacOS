@@ -156,11 +156,32 @@ grep -qxF -- "-n -a ${TM2020_APP} --args --record" "${WORK}/opened.log" ||
 expect_exit 0 "${PROJECT}/install.sh"
 expect_output "The runtime ${VERSION} is already installed"
 
-# A broken/empty leftover runtime folder from an interrupted install is replaced cleanly.
-rm -rf "$RUNTIME"
+# A runtime folder that doesn't start, empty or with a runtime's files but no working wine, is
+# replaced, and not filled into.
+for leftover in empty broken; do
+  rm -rf "$RUNTIME"
+  mkdir -p "$RUNTIME"
+  if test "$leftover" = broken; then
+    mkdir -p "${RUNTIME}/lib/wine" "${RUNTIME}/bin"
+    : >"${RUNTIME}/build-info.txt"
+    : >"${RUNTIME}/bin/wine"
+    : >"${RUNTIME}/lib/wine/leftover"
+  fi
+  expect_exit 0 "${PROJECT}/install.sh"
+  test -x "${RUNTIME}/bin/wine" || fail "install.sh did not replace the ${leftover} runtime folder"
+  if test -e "${RUNTIME}/lib/wine/leftover"; then fail 'install.sh kept files of the broken runtime'; fi
+done
+
+# Anything else at that path stays, and the installer stops before downloading.
+saved_runtime="${RUNTIME}.saved"
+mv "$RUNTIME" "$saved_runtime"
 mkdir -p "$RUNTIME"
-expect_exit 0 "${PROJECT}/install.sh"
-test -x "${RUNTIME}/bin/wine" || fail 'install.sh nested partial runtime inside leftover folder'
+echo 'not a runtime' >"${RUNTIME}/notes.txt"
+expect_exit 1 "${PROJECT}/install.sh"
+expect_output 'is in the way and holds no runtime'
+test -f "${RUNTIME}/notes.txt" || fail 'install.sh removed a folder that held no runtime'
+rm -rf "$RUNTIME"
+mv "$saved_runtime" "$RUNTIME"
 
 # The app works without the checkout, and with nothing else set.
 : >"${WORK}/wine.log"
